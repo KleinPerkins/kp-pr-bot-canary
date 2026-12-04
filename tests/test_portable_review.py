@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -102,6 +103,37 @@ class ReviewContractTests(unittest.TestCase):
 
 
 class ReviewRunnerTests(unittest.TestCase):
+    def test_freeze_reads_the_released_canary_policy_from_base(self):
+        policy = (SCRIPTS.parent / '.github' / 'review-enrollments.json').read_bytes()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+
+            def git(*args):
+                return subprocess.check_output(
+                    ['/usr/bin/git', '-C', str(root), '-c', 'core.hooksPath=/dev/null',
+                     '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', *args]
+                ).decode().strip()
+
+            git('init', '-q', '--template=')
+            git('remote', 'add', 'origin', 'https://github.com/' + runner.creation.REPOSITORY + '.git')
+            (root / '.github').mkdir()
+            (root / '.github' / 'review-enrollments.json').write_bytes(policy)
+            (root / 'AGENTS.md').write_text('Review the synthetic fixture.\n')
+            (root / 'fixture.txt').write_text('before\n')
+            git('add', '-A')
+            git('commit', '-qm', 'Base')
+            base = git('rev-parse', 'HEAD')
+            (root / 'fixture.txt').write_text('after\n')
+            git('commit', '-qam', 'Candidate')
+            head = git('rev-parse', 'HEAD')
+
+            packet = runner.freeze(root, runner.creation.REPOSITORY,
+                                   {'head': {'sha': head}, 'number': 2, 'node_id': 'PR_2'}, base, [])
+            self.assertEqual(packet['tuple']['policy_sha256'], contract.digest(policy))
+            self.assertEqual(packet['tuple']['head_sha'], head)
+            self.assertEqual(packet['tuple']['base_sha'], base)
+            self.assertIn('+after', packet['untrusted_candidate_diff'])
+
     def test_command_dispatch_observes_process_and_returns_direct_report(self):
         route = {'kind': 'agent', 'argv': [sys.executable, '-c',
                  'import json,sys; assert "packet" in json.load(sys.stdin); print('

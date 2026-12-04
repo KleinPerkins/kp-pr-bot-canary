@@ -1,6 +1,7 @@
 {
   "schema": "g1-review-enrollments/v1",
   "repository_id": 1297059298,
+  "repository_names": ["KleinPerkins/kp-pr-bot-canary"],
   "enabled": true,
   "producers": [
     {
