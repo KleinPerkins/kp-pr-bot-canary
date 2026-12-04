@@ -101,13 +101,23 @@ def file_issues(api, number):
 
 
 def pushed_merge_numbers(api, event, revision):
+    before = event.get('before')
     require(event.get('ref') == 'refs/heads/main' and event.get('deleted') is False
-            and contract.matching(revision, r'[0-9a-f]{40}') and event.get('after') == revision,
+            and contract.matching(revision, r'[0-9a-f]{40}') and event.get('after') == revision
+            and contract.matching(before, r'[0-9a-f]{40}') and before != '0' * 40,
             'push does not match the checked-out main revision')
     prefix = '/repos/' + app.REPOSITORY
-    return sorted({row['number'] for row in api.pages(prefix + '/commits/' + revision + '/pulls')
-                   if row.get('merged_at') and row.get('merge_commit_sha') == revision
-                   and row.get('base', {}).get('ref') == 'main'})
+    comparison = api.pages(prefix + f'/compare/{before}...{revision}', key='commits')
+    commits = [entry['sha'] for entry in comparison]
+    require(revision in commits and all(contract.matching(commit, r'[0-9a-f]{40}') for commit in commits),
+            'push comparison does not contain the main revision')
+    numbers = set()
+    for commit in commits:
+        for row in api.pages(prefix + f'/commits/{commit}/pulls'):
+            if (row.get('merged_at') and row.get('merge_commit_sha') == commit
+                    and row.get('base', {}).get('ref') == 'main'):
+                numbers.add(row['number'])
+    return sorted(numbers)
 
 
 def main():

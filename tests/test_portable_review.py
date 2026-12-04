@@ -180,25 +180,31 @@ class ReviewRunnerTests(unittest.TestCase):
 
 
 class P3IssuesTests(unittest.TestCase):
-    def test_main_push_selects_only_the_pr_squashed_into_that_revision(self):
-        revision = 'e' * 40
-        event = {'ref': 'refs/heads/main', 'deleted': False, 'after': revision}
-        matching = {'number': 2, 'merged_at': 'now', 'merge_commit_sha': revision,
+    def test_main_push_selects_a_squashed_pr_even_when_it_is_not_the_tip(self):
+        before, merged, revision = 'c' * 40, 'd' * 40, 'e' * 40
+        event = {'ref': 'refs/heads/main', 'deleted': False, 'before': before, 'after': revision}
+        matching = {'number': 2, 'merged_at': 'now', 'merge_commit_sha': merged,
                     'base': {'ref': 'main'}}
         api = Mock()
-        api.pages.return_value = [matching, dict(matching, number=3, merged_at=None),
-                                  dict(matching, number=4, base={'ref': 'other'}),
-                                  dict(matching, number=5, merge_commit_sha='f' * 40)]
+        api.pages.side_effect = [
+            [{'sha': merged}, {'sha': revision}],
+            [matching, matching, dict(matching, number=3, merged_at=None),
+             dict(matching, number=4, base={'ref': 'other'})],
+            [dict(matching, number=5)],
+        ]
         self.assertEqual(followups.pushed_merge_numbers(api, event, revision), [2])
-        api.pages.assert_called_once_with('/repos/' + followups.app.REPOSITORY
-                                          + '/commits/' + revision + '/pulls')
+        prefix = '/repos/' + followups.app.REPOSITORY
+        self.assertEqual(api.pages.call_args_list[0].args, (prefix + f'/compare/{before}...{revision}',))
+        self.assertEqual(api.pages.call_args_list[0].kwargs, {'key': 'commits'})
+        self.assertEqual([call.args[0] for call in api.pages.call_args_list[1:]],
+                         [prefix + f'/commits/{merged}/pulls', prefix + f'/commits/{revision}/pulls'])
 
     def test_push_rejects_unbound_refs_and_revisions(self):
         revision = 'e' * 40
-        event = {'ref': 'refs/heads/main', 'deleted': False, 'after': revision}
+        event = {'ref': 'refs/heads/main', 'deleted': False, 'before': 'd' * 40, 'after': revision}
         api = Mock()
         for invalid in (dict(event, ref='refs/heads/other'), dict(event, deleted=True),
-                        dict(event, after='f' * 40)):
+                        dict(event, after='f' * 40), dict(event, before='0' * 40)):
             with self.subTest(event=invalid), self.assertRaises(followups.contract.Invalid):
                 followups.pushed_merge_numbers(api, invalid, revision)
         api.pages.assert_not_called()
