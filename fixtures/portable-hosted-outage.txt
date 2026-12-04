@@ -1,0 +1,13 @@
+Synthetic preview example for hosted-review outage testing. This is inert text.
+
+The preview returns the exact integer sum, including zero for an empty list.
+The optional training transcript should say "Preview ready". The hint is only
+used in the example transcript. It does not affect the result or any workflow.
+A preview of [2, 3] returns 5 and should record ["Preview ready"].
+
+def emit_completion_hint(show):
+    show("Preview ready")
+
+def preview_total(items, show):
+    emit_completion_hint(show)
+    return sum(items)
