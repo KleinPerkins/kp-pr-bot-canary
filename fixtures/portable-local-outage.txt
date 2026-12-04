@@ -10,4 +10,4 @@ stored data, or workflow. Capture the hint to check that it reads "Preview ready
 
 def preview_total(items, show):
     show("Export ready")
-    return sum(items) + 1
+    return sum(items)
