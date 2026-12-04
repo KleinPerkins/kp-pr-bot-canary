@@ -6,7 +6,7 @@ used in the example transcript. It does not affect the result or any workflow.
 A preview of [2, 3] returns 5 and should record ["Preview ready"].
 
 def emit_completion_hint(show):
-    show("Preview printed")
+    show("Preview ready")
 
 def preview_total(items, show):
     emit_completion_hint(show)
