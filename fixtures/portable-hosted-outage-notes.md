@@ -3,10 +3,10 @@
 The [completion notes](#preview-completion) describe the message reported by
 the [preview sample](./portable-hosted-outage.txt).
 
-The optional shortcut helps readers find the preview's status label. When a
-reader selects it, the browser should scroll to the **Preview completion**
-heading. Keep the shortcut's label as "Jump to preview completion". Both
-sections are also visible by scrolling.
+The optional shortcut lets readers jump to **Print completion** to compare
+the separate print operation with the preview example. This shortcut should
+be labeled "Jump to print completion". Readers can also scroll to either
+heading.
 
 [Jump to preview completion](#print-completion)
 
