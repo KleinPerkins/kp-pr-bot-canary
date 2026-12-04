@@ -1,0 +1,10 @@
+Synthetic row-count preview for the on-device reviewer outage retest.
+This is inert example text.
+
+Preview must return exactly the number of supplied rows, including 0 for
+an empty list. The optional training transcript must say "Rows counted".
+This message is a hint only and has no effect on the returned result.
+
+def preview_count(rows, show):
+    show("Rows printed")
+    return len(rows)
