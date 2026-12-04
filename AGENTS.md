@@ -50,3 +50,10 @@ With portable review v2 active, the authoring agent opens a draft, invokes the
 protected review runner, and marks ready only after a suitable report. CI and
 the existing App control native squash. The follow-up workflow may file P3
 fixture issues after a confirmed merge.
+
+Keep fixtures inert while evaluating the behavior they document. Trace sample
+outputs, instructions, and rendered navigation against each fixture's stated
+expectations. Use the shared severity rubric to grade concrete discrepancies
+in the examples. Include verified low-impact problems in optional behavior
+when they have a concrete fix and acceptance check. A passing review can
+contain actionable P3 findings.
