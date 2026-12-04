@@ -180,6 +180,29 @@ class ReviewRunnerTests(unittest.TestCase):
 
 
 class P3IssuesTests(unittest.TestCase):
+    def test_main_push_selects_only_the_pr_squashed_into_that_revision(self):
+        revision = 'e' * 40
+        event = {'ref': 'refs/heads/main', 'deleted': False, 'after': revision}
+        matching = {'number': 2, 'merged_at': 'now', 'merge_commit_sha': revision,
+                    'base': {'ref': 'main'}}
+        api = Mock()
+        api.pages.return_value = [matching, dict(matching, number=3, merged_at=None),
+                                  dict(matching, number=4, base={'ref': 'other'}),
+                                  dict(matching, number=5, merge_commit_sha='f' * 40)]
+        self.assertEqual(followups.pushed_merge_numbers(api, event, revision), [2])
+        api.pages.assert_called_once_with('/repos/' + followups.app.REPOSITORY
+                                          + '/commits/' + revision + '/pulls')
+
+    def test_push_rejects_unbound_refs_and_revisions(self):
+        revision = 'e' * 40
+        event = {'ref': 'refs/heads/main', 'deleted': False, 'after': revision}
+        api = Mock()
+        for invalid in (dict(event, ref='refs/heads/other'), dict(event, deleted=True),
+                        dict(event, after='f' * 40)):
+            with self.subTest(event=invalid), self.assertRaises(followups.contract.Invalid):
+                followups.pushed_merge_numbers(api, invalid, revision)
+        api.pages.assert_not_called()
+
     def test_issue_is_actionable_and_retries_deduplicate_closed_issues(self):
         api = Mock()
         api.request.side_effect = [{'number': 2}, {'number': 42}, {'number': 2}]

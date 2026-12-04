@@ -100,6 +100,16 @@ def file_issues(api, number):
     return filed
 
 
+def pushed_merge_numbers(api, event, revision):
+    require(event.get('ref') == 'refs/heads/main' and event.get('deleted') is False
+            and contract.matching(revision, r'[0-9a-f]{40}') and event.get('after') == revision,
+            'push does not match the checked-out main revision')
+    prefix = '/repos/' + app.REPOSITORY
+    return sorted({row['number'] for row in api.pages(prefix + '/commits/' + revision + '/pulls')
+                   if row.get('merged_at') and row.get('merge_commit_sha') == revision
+                   and row.get('base', {}).get('ref') == 'main'})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--pr', type=int)
@@ -107,8 +117,8 @@ def main():
     api = app.API(os.environ.get('P3_GITHUB_TOKEN'), writable=True)
     app.bind_phase(api, os.environ.get('GITHUB_REPOSITORY'))
     event = app.verify_event_phase(os.environ, app.REPOSITORY)
-    if os.environ.get('GITHUB_EVENT_NAME') == 'pull_request_target':
-        numbers = [event['number']]
+    if os.environ.get('GITHUB_EVENT_NAME') == 'push':
+        numbers = pushed_merge_numbers(api, event, os.environ.get('GITHUB_SHA'))
     elif args.pr:
         numbers = [args.pr]
     else:
