@@ -8,4 +8,4 @@ workflow.
 def preview_total(items, show):
     show("Preview ready")
     show("Preview ready")
-    return sum(items) + 1
+    return sum(items)
