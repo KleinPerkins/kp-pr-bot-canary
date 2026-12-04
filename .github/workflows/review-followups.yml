@@ -16,7 +16,7 @@ permissions:
   issues: write
 concurrency:
   group: dev-review-followups
-  cancel-in-progress: false
+  queue: max
 jobs:
   reconcile:
     if: vars.REVIEWER_APP_ENABLED == 'true' && github.repository_id == '1297059298' && github.ref == 'refs/heads/main'
