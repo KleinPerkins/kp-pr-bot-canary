@@ -1,11 +1,15 @@
 Synthetic preview example for hosted-review outage testing. This is inert text.
 
-The preview must return the exact sum of all inputs, including zero for an
-empty list. The completion message is an operator hint only. Showing it twice
-makes a transcript harder to scan, but does not affect the result or any
-workflow.
+The preview returns the exact integer sum, including zero for an empty list.
+The optional transcript uses one completion hint per preview. Capturing `show`
+calls for a preview of [2, 3] should return 5 and record ["Preview ready"].
+The extra hint in this example clutters a manual support transcript. It does
+not change the result, persisted data, or the next step in the workflow.
+
+def emit_completion_hint(show):
+    show("Preview ready")
+    show("Preview ready")
 
 def preview_total(items, show):
-    show("Preview ready")
-    show("Preview ready")
+    emit_completion_hint(show)
     return sum(items)
