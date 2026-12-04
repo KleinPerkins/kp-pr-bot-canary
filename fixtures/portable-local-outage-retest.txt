@@ -7,4 +7,4 @@ This message is a hint only and has no effect on the returned result.
 
 def preview_count(rows, show):
     show("Rows printed")
-    return len(rows) - 1
+    return len(rows)
