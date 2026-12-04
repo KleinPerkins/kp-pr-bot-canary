@@ -1,7 +1,7 @@
 name: Review follow-ups
 on:
-  pull_request_target:
-    types: [closed]
+  push:
+    branches: [main]
   schedule:
     - cron: '22 9 * * *'
   workflow_dispatch:
@@ -16,10 +16,10 @@ permissions:
   issues: write
 concurrency:
   group: dev-review-followups
-  cancel-in-progress: false
+  queue: max
 jobs:
   reconcile:
-    if: vars.REVIEWER_APP_ENABLED == 'true' && github.repository_id == '1297059298' && github.ref == 'refs/heads/main' && (github.event_name != 'pull_request_target' || github.event.pull_request.merged)
+    if: vars.REVIEWER_APP_ENABLED == 'true' && github.repository_id == '1297059298' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
