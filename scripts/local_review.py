@@ -215,7 +215,7 @@ def validate_report(report):
  require(report['verdict']!='fail' or bool(ids),'failure must identify findings')
  return report
 
-def captured_report(raw,last):
+def captured_report(raw,last,report_validator=validate_report):
  try:events=[json.loads(line) for line in raw.decode().splitlines() if line.strip()]
  except (ValueError,UnicodeDecodeError):raise CaptureError('invalid or truncated event stream')
  require(all(isinstance(e,dict) for e in events),'invalid event object')
@@ -243,7 +243,7 @@ def captured_report(raw,last):
  require(all(i.get('type') in ('agent_message','reasoning') or (i.get('type')=='error' and i.get('message') in STARTUP_NOTICES) for i in all_items),'review used unexpected tools or runtime errors')
  reports=[i['text'] for i in items if i.get('type')=='agent_message']
  require(len(reports)==1 and reports[0].strip()==last.strip(),'direct report/output disagreement')
- try:report=validate_report(json.loads(reports[0]))
+ try:report=report_validator(json.loads(reports[0]))
  except ValueError:raise CaptureError('report is not complete JSON')
  return starts[0]['thread_id'],report
 

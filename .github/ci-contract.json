@@ -26,7 +26,8 @@
       "tests/test_create_review_pr.py"
     ],
     "app-gate": [
-      "tests/test_reviewer_app.py"
+      "tests/test_reviewer_app.py",
+      "tests/test_portable_review.py"
     ]
   },
   "protected_paths": [
@@ -51,7 +52,12 @@
     ".github/review-enrollments.json",
     "scripts/create_review_pr.py",
     "tests/test_create_review_pr.py",
-    "docs/pr-creation.md"
+    "docs/pr-creation.md",
+    "scripts/review_contract.py",
+    "scripts/review_runner.py",
+    "scripts/review_followups.py",
+    "tests/test_portable_review.py",
+    ".github/workflows/review-followups.yml"
   ],
   "legacy": {
     "mode": "historical-until-control-cutover",

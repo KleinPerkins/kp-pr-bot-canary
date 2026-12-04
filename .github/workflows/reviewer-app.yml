@@ -46,7 +46,7 @@
   },
   "jobs": {
     "admit": {
-      "if": "github.repository == 'KleinPerkins/kp-pr-bot-canary' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||\n (github.event_name == 'issue_comment' && github.event.issue.pull_request &&\n  github.event.sender.id == 49759187 && startsWith(github.event.comment.body, '<!-- g1-review-receipt:v1 -->')) ||\n (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&\n  github.event.workflow_run.conclusion == 'success' &&\n  github.event.workflow_run.head_repository.id == 1297059298))",
+      "if": "github.repository == 'KleinPerkins/kp-pr-bot-canary' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||\n (github.event_name == 'issue_comment' && github.event.issue.pull_request &&\n  github.event.sender.id == 49759187 && (startsWith(github.event.comment.body, '<!-- g1-review-receipt:v1 -->') || startsWith(github.event.comment.body, '<!-- dev-review:v2 -->'))) ||\n (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&\n  github.event.workflow_run.conclusion == 'success' &&\n  github.event.workflow_run.head_repository.id == 1297059298))",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 15,
       "steps": [
@@ -55,7 +55,7 @@
           "with": {
             "ref": "${{ github.workflow_sha }}",
             "persist-credentials": false,
-            "sparse-checkout": "scripts/reviewer_app.py\n.github/review-enrollments.json\n",
+            "sparse-checkout": "scripts/reviewer_app.py\nscripts/review_contract.py\n.github/review-enrollments.json\n",
             "sparse-checkout-cone-mode": false
           }
         },
