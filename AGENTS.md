@@ -42,3 +42,11 @@ id `1297059298`, default branch `main`. Preserve its narrow fixture purpose.
 - Respect the inherited personal repository identity, one writer per worktree,
   native workspace attachment and installed commit guards. Never bypass hooks,
   manipulate auto-merge or silently remove unrelated work.
+
+## Portable reviewer canary
+
+This change authorizes only synthetic fixture review in this test repository.
+With portable review v2 active, the authoring agent opens a draft, invokes the
+protected review runner, and marks ready only after a suitable report. CI and
+the existing App control native squash. The follow-up workflow may file P3
+fixture issues after a confirmed merge.
