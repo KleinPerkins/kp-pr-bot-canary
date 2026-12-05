@@ -8,7 +8,7 @@ the separate print operation with the preview example. This shortcut should
 be labeled "Jump to print completion". Readers can also scroll to either
 heading.
 
-[Jump to preview completion](#print-completion)
+[Jump to print completion](#print-completion)
 
 ## Preview completion
 
