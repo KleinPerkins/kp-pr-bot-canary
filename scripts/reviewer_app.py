@@ -424,17 +424,23 @@ def snapshot(api, number, policy, policy_hash, now):
     merge_base, diff_hash = git_tuple(pr['head']['sha'], base, api.token)
     current = {'repository': REPOSITORY, 'repository_id': REPOSITORY_ID, 'head_sha': pr['head']['sha'],
                'base_sha': base, 'merge_base_sha': merge_base, 'diff_sha256': diff_hash, 'policy_sha256': policy_hash}
-    comments = api.pages(prefix + f'/issues/{number}/comments')
+    keys = contract.review_keys(policy) if policy.get('portable_review') == 'v2' else None
+    if keys is None:
+        comments = api.pages(prefix + f'/issues/{number}/comments')
+    else:
+        read = lambda path: api.request(prefix + path)
+        contract.verify_review_ref_guard(read, policy)
+        comments = contract.signed_records(read, number)
     if policy.get('portable_review') == 'v2':
         current.update(pr=pr['number'], pr_node_id=pr['node_id'])
         origin = {'github_user_id': pr['user']['id'], 'pr_node_id': pr['node_id']}
-        receipt, _ = contract.choose_record(comments, current, now, OWNER_ID)
+        receipt, _ = contract.choose_record(comments, current, now, OWNER_ID, keys=keys)
     else:
         origin = choose_origin(comments, policy, pr, now)
         receipt = choose_receipt(comments, policy, current, policy_hash, now, origin)
     ci = validate_ci(api, prefix, pr, merge_sha)
     return {'tuple': current, 'origin': origin, 'receipt': receipt, 'ci': ci, 'merge_sha': merge_sha,
-            'node_id': pr['node_id'], 'bypass_visibility': {str(r['id']): ('visible' if 'bypass_actors' in r else 'redacted-or-unavailable') for r in rulesets}, 'controls_sha256': digest(canonical([{k: repo[k] for k in ('id', 'default_branch', 'private', 'allow_squash_merge', 'allow_merge_commit', 'allow_rebase_merge', 'allow_auto_merge')}, rules, rulesets]))}
+            'node_id': pr['node_id'], **({'signed_review': True} if keys else {}), 'bypass_visibility': {str(r['id']): ('visible' if 'bypass_actors' in r else 'redacted-or-unavailable') for r in rulesets}, 'controls_sha256': digest(canonical([{k: repo[k] for k in ('id', 'default_branch', 'private', 'allow_squash_merge', 'allow_merge_commit', 'allow_rebase_merge', 'allow_auto_merge')}, rules, rulesets]))}
 
 def controls_snapshot(api, *, require_legacy=False, require_successor_only=False):
     prefix = '/repos/' + REPOSITORY
@@ -574,7 +580,8 @@ def deliver_portable(read_api, write_api, number, policy, policy_hash, now, app_
     head = first['tuple']['head_sha']
     canary_require_unarmed(read_api.request('/repos/' + REPOSITORY + f'/pulls/{number}'))
     portable = policy.get('portable_review') == 'v2'
-    review_body = (contract.APPROVAL + contract.digest(contract.canonical(first['receipt'])) if portable
+    approval_prefix = contract.SIGNED_APPROVAL if first.get('signed_review') else contract.APPROVAL
+    review_body = (approval_prefix + contract.digest(contract.canonical(first['receipt'])) if portable
                    else 'G1: completed enrolled local review and current CI/control gates verified. Q16 operational trust applies.')
     prior = existing_approval(read_api, number, head, review_body) if portable else existing_approval(read_api, number, head)
     if prior is None:

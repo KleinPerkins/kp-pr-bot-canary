@@ -5,6 +5,7 @@ import fcntl
 import importlib.util
 import os
 import selectors
+import socket
 import subprocess
 import sys
 import tempfile
@@ -255,32 +256,70 @@ def freeze(repo, name, pr, base, context):
     return packet
 
 
-def inherited(comments, current, sender_id):
-    candidates = [comment for comment in comments if isinstance(comment.get('body'), str)
-                  and comment['body'].startswith(contract.MARKER)
-                  and (comment.get('user') or {}).get('id') == sender_id
-                  and (comment.get('user') or {}).get('type') == 'User']
+def inherited(comments, current, sender_id, keys=None):
+    now = datetime.now(timezone.utc)
+    candidates = contract.published_records(comments, now, sender_id, keys)
     if not candidates:
         return [], []
-    latest = max(candidates, key=lambda comment: comment['id'])
-    anchor = contract.parse(latest['body'].removeprefix(contract.MARKER))['tuple']
+    anchor = candidates[-1][1]['tuple']
     require(all(anchor[k] == current[k] for k in ('repository_id', 'pr', 'pr_node_id')), 'prior PR binding differs')
-    prior, blockers = contract.choose_record(comments, anchor, datetime.now(timezone.utc), sender_id,
-                                            passing=False, historical=True)
+    prior, blockers = contract.choose_record(comments, anchor, now, sender_id,
+                                            passing=False, historical=True, keys=keys)
     return blockers, prior['p3']
 
 
-def capture(api, root, repo, name, number, routes, context):
-    creation.owner(api.call('GET', '/user'))
-    pr, base = target(api, name, number)
-    creation.owner(pr['user'])
-    packet = freeze(repo, name, pr, base, context)
-    current = packet['tuple']
-    prefix = '/repos/' + name
-    comments = page_comments(api, prefix, number)
-    packet['prior_blockers'], packet['prior_p3'] = inherited(comments, current, creation.OWNER_ID)
-    for route in routes:
-        require(route['repository_id'] == current['repository_id'], 'route not authorized for this repository')
+def base_review_policy(repo, base):
+    return contract.parse(legacy.git(repo, 'show', base + ':.github/review-enrollments.json'))
+
+
+def review_records(api, prefix, number, policy):
+    if contract.review_keys(policy) is None:
+        return page_comments(api, prefix, number)
+    read = lambda path: api.call('GET', prefix + path)
+    contract.verify_review_ref_guard(read, policy)
+    return contract.signed_records(read, number)
+
+
+def publish_signed(api, prefix, number, sequence, head, body):
+    tag = contract.tag_prefix(number) + str(sequence)
+    annotation = api.call('POST', prefix + '/git/tags',
+                          {'tag': tag, 'message': body, 'object': head, 'type': 'commit'})
+    sha = annotation.get('sha')
+    require(contract.matching(sha, '[0-9a-f]{40}') and annotation.get('tag') == tag,
+            'review annotation creation is unconfirmed')
+    ref = api.call('POST', prefix + '/git/refs', {'ref': 'refs/tags/' + tag, 'sha': sha})
+    require(ref.get('ref') == 'refs/tags/' + tag and ref.get('object', {}).get('sha') == sha,
+            'review publication is unconfirmed')
+
+
+def capture(api, root, repo, name, number, routes, context, *, signing=None, expected=None):
+    status_log(root, stage='preflight_started')
+    check = 'verify GitHub access and the PR'
+    try:
+        pr, base = target(api, name, number)
+        require(expected is None or (base, pr['head']['sha']) == expected,
+                'PR changed since broker verified protected source')
+        policy = base_review_policy(repo, base)
+        keys = contract.review_keys(policy)
+        require((signing is None) == (keys is None), 'use the protected review broker for signed review')
+        if signing is None:
+            creation.owner(api.call('GET', '/user'))
+        else:
+            require(signing[0] in keys, 'broker signing key is not enrolled in the protected base')
+        creation.owner(pr['user'])
+        check = 'prepare the exact change and requested context'
+        packet = freeze(repo, name, pr, base, context)
+        current = packet['tuple']
+        check = 'load prior review records'
+        prefix = '/repos/' + name
+        comments = review_records(api, prefix, number, policy)
+        packet['prior_blockers'], packet['prior_p3'] = inherited(comments, current, creation.OWNER_ID, keys)
+        check = 'verify that the configured routes are allowed for this repository'
+        for route in routes:
+            require(route['repository_id'] == current['repository_id'], 'route not authorized for this repository')
+    except (ValueError, TypeError, KeyError, OSError, legacy.CaptureError, subprocess.SubprocessError):
+        status_log(root, stage='preflight_rejected', reason=f'Dev could not {check}. No reviewer was started.')
+        raise
     for route in routes:
         attempt = uuid.uuid4().hex
         progress = lambda stage: status_log(root, attempt=attempt, route=route['name'], stage=stage)
@@ -301,16 +340,25 @@ def capture(api, root, repo, name, number, routes, context):
                   'started_at': started, 'completed_at': contract.utc(), 'report': report,
                   'p3': contract.pending_p3(packet['prior_p3'], report),
                   'rubric_sha256': contract.digest(contract.RUBRIC.encode()), 'capture_sha256': contract.digest(raw)}
-        body = contract.MARKER + contract.canonical(record).decode()
+        if signing is not None:
+            sequence = len(comments) + 1
+            envelope = contract.sign_record(record, *signing, sequence)
+            body = contract.MARKER + contract.canonical(envelope).decode()
+            require(contract.decode_record(body, keys, sequence) == record, 'broker signature failed local verification')
+        else:
+            body = contract.MARKER + contract.canonical(record).decode()
         require(len(body.encode()) <= contract.MAX_RECORD, 'review record exceeds publication limit')
         # Recheck both frozen bytes and remote identity before publishing any review.
         fresh, fresh_base = target(api, name, number)
         require(freeze(repo, name, fresh, fresh_base, context) == {k: v for k, v in packet.items()
-                if k not in ('prior_blockers', 'prior_p3')} and page_comments(api, prefix, number) == comments,
+                if k not in ('prior_blockers', 'prior_p3')} and review_records(api, prefix, number, policy) == comments,
                 'PR, context, or prior findings changed during review')
-        posted = api.call('POST', prefix + f'/issues/{number}/comments', {'body': body})
-        require(posted.get('body') == body and posted['user']['id'] == creation.OWNER_ID,
-                'review publication is unconfirmed')
+        if signing is not None:
+            publish_signed(api, prefix, number, sequence, current['head_sha'], body)
+        else:
+            posted = api.call('POST', prefix + f'/issues/{number}/comments', {'body': body})
+            require(posted.get('body') == body and posted['user']['id'] == creation.OWNER_ID,
+                    'review publication is unconfirmed')
         progress('published')
         remaining = {row['id'] for row in packet['prior_blockers']}
         if report['coverage'] == 'complete':
@@ -329,8 +377,10 @@ def ready(api, repo, name, number):
     require(pr['draft'] is True, 'PR is already ready')
     current = freeze(repo, name, pr, base, [])['tuple']
     prefix = '/repos/' + name
-    contract.choose_record(page_comments(api, prefix, number), current,
-                           datetime.now(timezone.utc), creation.OWNER_ID)
+    policy = base_review_policy(repo, base)
+    contract.choose_record(review_records(api, prefix, number, policy), current,
+                           datetime.now(timezone.utc), creation.OWNER_ID,
+                           keys=contract.review_keys(policy))
     latest, live_base = target(api, name, number)
     require(latest['head']['sha'] == current['head_sha'] and live_base == base
             and latest['node_id'] == current['pr_node_id'] and latest['draft'] is True,
@@ -344,11 +394,25 @@ def ready(api, repo, name, number):
                      'baseRefOid': base}, 'readiness changed concurrently or is unconfirmed')
 
 
+def request_broker(path, number, routes):
+    payload = contract.canonical({'pr': number, 'routes': routes})
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(3700)
+        client.connect(str(path))
+        client.sendall(payload + b'\n')
+        with client.makefile('rb') as response:
+            value = contract.parse(response.readline(256))
+    require(value in ('pass', 'fail', 'incomplete', 'unavailable'), 'invalid broker response')
+    return value
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('request', 'status', 'ready'))
     parser.add_argument('--state', type=Path)
     parser.add_argument('--config', type=Path)
+    parser.add_argument('--broker-socket', type=Path)
+    parser.add_argument('--broker-route', action='append', default=[])
     parser.add_argument('--repo', type=Path, default=Path.cwd())
     parser.add_argument('--repository', choices=('KleinPerkins/kp-pr-bot-canary',), default='KleinPerkins/kp-pr-bot-canary')
     parser.add_argument('--pr', type=int)
@@ -367,11 +431,18 @@ def main():
             path = root / 'progress.jsonl'
             print(path.read_text() if path.exists() else 'No review attempt recorded.')
             return 0
-        require(args.config and args.pr and args.pr > 0, 'request requires review configuration and PR number')
+        require(args.pr and args.pr > 0, 'request requires a PR number')
         with (root / 'lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            result = capture(creation.Github(), root, args.repo, args.repository, args.pr,
-                             config(args.config), args.context)
+            if args.broker_socket is not None:
+                require(args.config is None and not args.context, 'broker owns configuration and context')
+                status_log(root, stage='broker_requested')
+                result = request_broker(args.broker_socket, args.pr, args.broker_route)
+                status_log(root, stage='broker_returned', outcome=result)
+            else:
+                require(args.config is not None and not args.broker_route, 'request requires review configuration')
+                result = capture(creation.Github(), root, args.repo, args.repository, args.pr,
+                                 config(args.config), args.context)
         print(result)
         return 0 if result == 'pass' else 1
     except (ValueError, TypeError, KeyError, OSError, legacy.CaptureError, subprocess.SubprocessError):

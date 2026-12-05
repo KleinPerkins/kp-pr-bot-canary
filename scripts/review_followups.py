@@ -21,7 +21,7 @@ def approved_record(api, prefix, pull):
     approvals = [row for row in api.pages(prefix + f'/pulls/{number}/reviews')
                  if row.get('user', {}).get('id') == app.BOT_ID and row.get('state') == 'APPROVED'
                  and row.get('commit_id') == head and isinstance(row.get('body'), str)
-                 and row['body'].startswith(contract.APPROVAL)
+                 and row['body'].startswith((contract.APPROVAL, contract.SIGNED_APPROVAL))
                  and contract.timestamp(row['submitted_at']) <= contract.timestamp(pull['merged_at'])]
     if not approvals:
         return None
@@ -29,21 +29,36 @@ def approved_record(api, prefix, pull):
     merge = api.request(prefix + '/git/commits/' + pull['merge_commit_sha'])
     require(len(merge['parents']) == 1 and merge['sha'] == pull['merge_commit_sha'], 'merge identity differs')
     base = merge['parents'][0]['sha']
-    comments = [c for c in api.pages(prefix + f'/issues/{number}/comments')
-                if contract.timestamp(c['created_at']) <= contract.timestamp(approval['submitted_at'])]
+    signed = approval['body'].startswith(contract.SIGNED_APPROVAL)
+    if signed:
+        encoded_policy = api.request(prefix + '/contents/.github/review-enrollments.json?ref=' + base)
+        require(encoded_policy.get('encoding') == 'base64', 'historic review policy unavailable')
+        keys = contract.review_keys(contract.parse(base64.b64decode(encoded_policy['content'])))
+        require(keys is not None, 'historic review signing policy unavailable')
+        comments = contract.signed_records(lambda path: api.request(prefix + path), number)
+        approval_prefix = contract.SIGNED_APPROVAL
+    else:
+        keys = None
+        approval_prefix = contract.APPROVAL
+        comments = api.pages(prefix + f'/issues/{number}/comments')
     for comment in comments:
         body = comment.get('body') or ''
-        if (not body.startswith(contract.MARKER) or comment['user']['id'] != app.OWNER_ID
-                or comment['user']['type'] != 'User' or comment['created_at'] != comment['updated_at']):
+        if (not body.startswith(contract.MARKER) or comment['created_at'] != comment['updated_at']
+                or contract.timestamp(comment['created_at']) > contract.timestamp(approval['submitted_at'])):
             continue
-        record = contract.parse(body.removeprefix(contract.MARKER))
-        if approval['body'] != contract.APPROVAL + contract.digest(contract.canonical(record)):
+        if not signed and (comment['user']['id'] != app.OWNER_ID or comment['user']['type'] != 'User'):
+            continue
+        record = (contract.decode_record(body, keys, comment['id']) if signed
+                  else contract.parse(body.removeprefix(contract.MARKER)))
+        if approval['body'] != approval_prefix + contract.digest(contract.canonical(record)):
             continue
         current = record['tuple']
         require(all(current[k] == value for k, value in {'pr': number, 'pr_node_id': pull['node_id'],
                 'head_sha': head, 'base_sha': base, 'repository': app.REPOSITORY,
                 'repository_id': app.REPOSITORY_ID}.items()), 'P3 review differs from merge')
-        contract.validate_record(record, current, contract.timestamp(approval['submitted_at']), passing=True)
+        # The exact App approval digest binds the historical rubric.
+        contract.validate_record(record, current, contract.timestamp(approval['submitted_at']),
+                                 passing=True, historical=True)
         return record
     raise contract.Invalid('approved P3 review record is unavailable')
 
