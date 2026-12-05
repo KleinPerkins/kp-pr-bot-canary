@@ -45,5 +45,11 @@
     "documentation_sequence": "SECURITY.md is a Dev-managed whole-file baseline and remains byte-identical until its owner template is updated within G1. CODEOWNERS is create-only in the general baseline; its marked automation blocks are managed, while surrounding custom ownership rules are repository-owned (_ops/baseline/README.md file-behavior table; profiles/pr-automation/README.md and desired_codeowners). Preserve both existing marked CODEOWNERS blocks byte-identically; reviewed additions outside them are allowed. README and delivery docs describe interim bootstrap; source alone does not complete G1.",
     "native_delivery_authority": "Q22 explicitly authorizes only the qualified Chaos Scheduler App to request native SQUASH immediately for a currently merge-ready PR, or enable native SQUASH auto-merge for an eligible blocked PR. Both paths require the same automatic independent originating-account review, current exact-tuple CI, expected head and native protections. This does not authorize agents to merge, bypass controls or operate native auto-merge. A failed or ambiguous mutation does not authorize a fallback operation or blind retry."
   },
-  "portable_review": "v2"
+  "portable_review": "v2",
+  "portable_review_signers": {
+    "canary-20261205": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGBBrdEAYaricNf0Dfwu0E3Uzi5PljHWzXJzLTqrKgVG"
+  },
+  "portable_review_tag_writer": 6075049,
+  "portable_review_tag_ruleset": 28823862,
+  "portable_review_tag_ruleset_revision": "2026-12-05T09:23:48.478-08:00"
 }
