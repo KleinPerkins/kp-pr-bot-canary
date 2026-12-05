@@ -118,6 +118,25 @@ class ReviewContractTests(unittest.TestCase):
                     installation.call(verb, path)
         token.assert_not_called()
 
+    def test_signed_broker_requires_distinct_local_model_peer(self):
+        for route in ({'kind': 'local'}, {'kind': 'local-socket', 'service_uid': 502}):
+            with self.assertRaises(ValueError):
+                broker.protected_route(route, author_uid=502)
+        route = {'kind': 'local-socket', 'service_uid': 503}
+        self.assertEqual(broker.protected_route(route, author_uid=502), route)
+
+    def test_local_model_peer_checked_before_request_bytes(self):
+        connection = Mock()
+        connection.__enter__ = Mock(return_value=connection)
+        connection.__exit__ = Mock(return_value=False)
+        with patch.object(runner.socket, 'socket', return_value=connection), \
+             patch.object(runner, 'peer_uid', return_value=502), \
+             patch.object(runner.http.client, 'HTTPConnection') as http:
+            with self.assertRaisesRegex(contract.Invalid, 'identity differs'):
+                runner.local_socket_response({'socket': '/tmp/reviewer.sock', 'service_uid': 503,
+                                              'timeout': 5}, b'review packet', Mock())
+        http.assert_not_called()
+
     def test_shared_calibration(self):
         for scenario, data, expected in [
             ('clean', report(), 'pass'), ('style only', report(), 'pass'),

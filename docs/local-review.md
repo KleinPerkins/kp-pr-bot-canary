@@ -183,11 +183,14 @@ Install the protected runner source under a dedicated non-root Unix account.
 Only that account can read the signing key, the publishing App private key,
 and the reviewer configuration. The author account runs Factory or another
 client and may reach the Unix socket. Configure the broker with the author
-UID and exact repository. Use separate protected directories for its source,
+UID, exact repository, and dedicated socket group containing only the author
+and broker. Use separate protected directories for its source,
 private state, key files, and socket. The broker verifies the peer UID and
 pulls the PR from the fixed public repository, checks its installed source
 against protected main, and obtains a fresh report through an enrolled
-hosted or local route. The author can send a PR number and optionally choose
+hosted or local route. Signed local HTTP review uses a Unix socket with a
+verified service UID outside the author account. Unauthenticated loopback
+HTTP is a legacy transport. The author can send a PR number and optionally choose
 among vetted routes. The request format has no report submission field.
 
 An author invokes `review_runner.py request --broker-socket PATH --state PATH

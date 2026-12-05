@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Request a fresh review of a Dev PR from a configured reviewer."""
 import argparse
+import ctypes
 import fcntl
 import importlib.util
+import http.client
 import os
 import selectors
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -68,6 +71,12 @@ def config(path):
             require(set(route) == fields | {'port', 'model'} and type(route['port']) is int
                     and 1 <= route['port'] <= 65535 and contract.bounded_text(route['model'], 200),
                     'invalid local model route')
+        elif kind == 'local-socket':
+            require(set(route) == fields | {'socket', 'service_uid', 'model'}
+                    and contract.bounded_text(route['socket'], 100)
+                    and Path(route['socket']).is_absolute()
+                    and type(route['service_uid']) is int and route['service_uid'] > 0
+                    and contract.bounded_text(route['model'], 200), 'invalid authenticated local model route')
         elif kind == 'codex':
             require(set(route) == fields | {'cli', 'profile', 'credential_store'}
                     and isinstance(route['cli'], str) and Path(route['cli']).is_absolute()
@@ -84,6 +93,37 @@ def config(path):
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+def peer_uid(connection):
+    if hasattr(socket, 'SO_PEERCRED'):
+        credentials = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('iII'))
+        return struct.unpack('iII', credentials)[1]
+    uid, gid = ctypes.c_uint(), ctypes.c_uint()
+    getpeereid = ctypes.CDLL(None, use_errno=True).getpeereid
+    getpeereid.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint)]
+    getpeereid.restype = ctypes.c_int
+    require(getpeereid(connection.fileno(), ctypes.byref(uid), ctypes.byref(gid)) == 0,
+            'cannot authenticate local peer')
+    return uid.value
+
+
+def local_socket_response(route, body, progress):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(route['timeout'])
+        connection.connect(route['socket'])
+        require(peer_uid(connection) == route['service_uid'], 'local reviewer identity differs')
+        client = http.client.HTTPConnection('localhost', timeout=route['timeout'])
+        client.sock = connection
+        try:
+            client.request('POST', '/v1/chat/completions', body=body,
+                           headers={'Content-Type': 'application/json'})
+            with client.getresponse() as response:
+                require(response.status == 200, 'local reviewer refused the request')
+                progress('service_acknowledged')
+                return response.read(legacy.MAX_OUTPUT + 1)
+        finally:
+            client.close()
+
 
 
 def run_child(argv, *, cwd, input_data, timeout, env, on_start, on_chunk=None):
@@ -127,19 +167,22 @@ def run_child(argv, *, cwd, input_data, timeout, env, on_start, on_chunk=None):
 def invoke(route, packet, instructions, progress, *, schema=contract.REPORT_SCHEMA):
     data = contract.canonical({'instructions': instructions, 'packet': packet, 'response_schema': schema})
     require(len(data) <= MAX_INPUT, 'review packet exceeds limit')
-    if route['kind'] == 'local':
+    if route['kind'] in ('local', 'local-socket'):
         body = contract.canonical({'model': route['model'], 'stream': False,
                 'response_format': {'type': 'json_schema', 'json_schema': {
                     'name': 'dev_review', 'strict': True, 'schema': schema}},
                 'messages': [{'role': 'system', 'content': instructions},
                              {'role': 'user', 'content': contract.canonical(packet).decode()}]})
-        request = urllib.request.Request(f"http://127.0.0.1:{route['port']}/v1/chat/completions",
-                                        data=body, headers={'Content-Type': 'application/json'})
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
         progress('local_request_started')
-        with opener.open(request, timeout=route['timeout']) as response:
-            progress('service_acknowledged')
-            raw = response.read(legacy.MAX_OUTPUT + 1)
+        if route['kind'] == 'local-socket':
+            raw = local_socket_response(route, body, progress)
+        else:
+            request = urllib.request.Request(f"http://127.0.0.1:{route['port']}/v1/chat/completions",
+                                            data=body, headers={'Content-Type': 'application/json'})
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+            with opener.open(request, timeout=route['timeout']) as response:
+                progress('service_acknowledged')
+                raw = response.read(legacy.MAX_OUTPUT + 1)
         require(len(raw) <= legacy.MAX_OUTPUT, 'local response exceeds limit')
         choice, = contract.parse(raw)['choices']
         require(choice.get('finish_reason') == 'stop' and not choice['message'].get('tool_calls'),
@@ -292,7 +335,7 @@ def publish_signed(api, prefix, number, sequence, head, body):
             'review publication is unconfirmed')
 
 
-def capture(api, root, repo, name, number, routes, context, *, signing=None, expected=None):
+def capture(api, root, repo, name, number, routes, context, *, signing=None, expected=None, validate_route=None):
     status_log(root, stage='preflight_started')
     check = 'verify GitHub access and the PR'
     try:
@@ -314,6 +357,14 @@ def capture(api, root, repo, name, number, routes, context, *, signing=None, exp
         prefix = '/repos/' + name
         comments = review_records(api, prefix, number, policy)
         packet['prior_blockers'], packet['prior_p3'] = inherited(comments, current, creation.OWNER_ID, keys)
+        if signing is not None and comments:
+            try:
+                contract.choose_record(comments, current, datetime.now(timezone.utc), creation.OWNER_ID, keys=keys)
+            except contract.Invalid:
+                pass
+            else:
+                status_log(root, stage='existing_signed_pass')
+                return 'pass'
         check = 'verify that the configured routes are allowed for this repository'
         for route in routes:
             require(route['repository_id'] == current['repository_id'], 'route not authorized for this repository')
@@ -326,11 +377,12 @@ def capture(api, root, repo, name, number, routes, context, *, signing=None, exp
         started = contract.utc()
         progress('dispatch')
         try:
-            report, raw = invoke(route, packet, contract.RUBRIC, progress)
+            active_route = validate_route(route) if validate_route is not None else route
+            report, raw = invoke(active_route, packet, contract.RUBRIC, progress)
             contract.validate_report(report)
             require({row['id'] for row in report['resolutions']}
                     <= {row['id'] for row in packet['prior_blockers'] + packet['prior_p3']}, 'unknown resolution')
-        except (ValueError, OSError, KeyError, TypeError, legacy.CaptureError, subprocess.SubprocessError):
+        except (ValueError, OSError, KeyError, TypeError, http.client.HTTPException, legacy.CaptureError, subprocess.SubprocessError):
             progress('failed_to_return_a_usable_report')
             if route is not routes[-1]:
                 progress('trying_fallback')

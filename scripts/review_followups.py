@@ -33,9 +33,12 @@ def approved_record(api, prefix, pull):
     if signed:
         encoded_policy = api.request(prefix + '/contents/.github/review-enrollments.json?ref=' + base)
         require(encoded_policy.get('encoding') == 'base64', 'historic review policy unavailable')
-        keys = contract.review_keys(contract.parse(base64.b64decode(encoded_policy['content'])))
+        policy = contract.parse(base64.b64decode(encoded_policy['content']))
+        keys = contract.review_keys(policy)
         require(keys is not None, 'historic review signing policy unavailable')
-        comments = contract.signed_records(lambda path: api.request(prefix + path), number)
+        read = lambda path: api.request(prefix + path)
+        contract.verify_review_ref_guard(read, policy)
+        comments = contract.signed_records(read, number)
         approval_prefix = contract.SIGNED_APPROVAL
     else:
         keys = None

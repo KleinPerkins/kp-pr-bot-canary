@@ -2,13 +2,10 @@
 """Capture and sign reviews under a Unix identity separate from the PR author."""
 import argparse
 import base64
-import ctypes
 import importlib.util
 import os
-import socket
 import socketserver
 import stat
-import struct
 import subprocess
 import tempfile
 import time
@@ -42,19 +39,6 @@ def controlled_path(path):
         require(info.st_uid in (0, os.getuid()) and (not info.st_mode & 0o022 or sticky),
                 'broker path is writable by another identity')
     return resolved
-
-
-def peer_uid(connection):
-    if hasattr(socket, 'SO_PEERCRED'):
-        credentials = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('iII'))
-        return struct.unpack('iII', credentials)[1]
-    uid, gid = ctypes.c_uint(), ctypes.c_uint()
-    getpeereid = ctypes.CDLL(None, use_errno=True).getpeereid
-    getpeereid.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint)]
-    getpeereid.restype = ctypes.c_int
-    require(getpeereid(connection.fileno(), ctypes.byref(uid), ctypes.byref(gid)) == 0,
-            'cannot verify broker peer')
-    return uid.value
 
 
 def git(repo, *args):
@@ -124,6 +108,23 @@ class Installation:
         return self.request(method, path, self.installation_token(), payload)
 
 
+def protected_route(route, author_uid):
+    route = route.copy()
+    kind = route['kind']
+    if kind == 'codex':
+        route['cli'] = str(controlled_path(Path(route['cli'])))
+        profile = controlled_path(Path(route['profile']))
+        require(profile.is_dir() and profile.stat().st_uid == os.getuid()
+                and profile.stat().st_mode & 0o077 == 0, 'broker reviewer profile must be private')
+        route['profile'] = str(profile)
+    elif kind == 'agent':
+        route['argv'] = [str(controlled_path(Path(route['argv'][0]))), *route['argv'][1:]]
+    else:
+        require(kind == 'local-socket' and route['service_uid'] != author_uid,
+                'broker requires a local model peer outside the author identity')
+    return route
+
+
 def select_routes(routes, names):
     known = {route['name']: route for route in routes}
     require(isinstance(names, list) and len(names) <= len(routes)
@@ -135,7 +136,7 @@ def select_routes(routes, names):
     return selected
 
 
-def review(api, state, repository, number, routes, signing):
+def review(api, state, repository, number, routes, signing, author_uid):
     pr, base = runner.target(api, repository, number)
     runner.creation.owner(pr['user'])
     head = pr['head']['sha']
@@ -157,7 +158,8 @@ def review(api, state, repository, number, routes, signing):
                 'broker App differs from protected review tag writer')
         # A fresh repository has no checkout hooks, credential helpers, or filters.
         git(repo, 'checkout', '--detach', '-q', head)
-        return runner.capture(api, state, repo, repository, number, routes, [], signing=signing, expected=(base, head))
+        return runner.capture(api, state, repo, repository, number, routes, [], signing=signing, expected=(base, head),
+                              validate_route=lambda route: protected_route(route, author_uid))
 
 
 class Request(socketserver.StreamRequestHandler):
@@ -165,14 +167,14 @@ class Request(socketserver.StreamRequestHandler):
         self.request.settimeout(5)
         result = 'unavailable'
         try:
-            require(peer_uid(self.request) == self.server.author_uid, 'broker peer is not authorized')
+            require(runner.peer_uid(self.request) == self.server.author_uid, 'broker peer is not authorized')
             payload = contract.parse(self.rfile.readline(1024))
             require(isinstance(payload, dict) and set(payload) == {'pr', 'routes'}
                     and type(payload['pr']) is int and 0 < payload['pr'] < 10**9,
                     'broker accepts only a pull request number and enrolled route names')
             routes = select_routes(self.server.routes, payload['routes'])
             result = review(self.server.api, self.server.state, self.server.repository,
-                            payload['pr'], routes, self.server.signing)
+                            payload['pr'], routes, self.server.signing, self.server.author_uid)
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError,
                 runner.legacy.CaptureError):
             runner.status_log(self.server.state, stage='broker_rejected')
@@ -186,6 +188,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repository', required=True, choices=(runner.creation.REPOSITORY,))
     parser.add_argument('--author-uid', type=int, required=True)
+    parser.add_argument('--socket-gid', type=int, required=True)
     parser.add_argument('--socket', type=Path, required=True)
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--state', type=Path, required=True)
@@ -208,12 +211,15 @@ def main():
             and app_key.stat().st_mode & 0o077 == 0
             and args.app_id > 0 and args.installation_id > 0, 'invalid broker App identity')
     routes = runner.config(controlled_path(args.config))
+    require(args.socket_gid > 0 and args.socket_gid in {os.getgid(), *os.getgroups()},
+            'broker must belong to the enrolled socket group')
     socket_path = controlled_path(args.socket.parent) / args.socket.name
     require(socket_path.parent.stat().st_uid == os.getuid(), 'broker must own the socket directory')
     with socketserver.UnixStreamServer(str(socket_path), Request) as server:
         try:
-            # The directory protects the socket entry, and peer credentials authenticate the caller.
-            socket_path.chmod(0o666)
+            # File permissions reject other users before they enter the request queue.
+            os.chown(socket_path, -1, args.socket_gid)
+            socket_path.chmod(0o660)
             server.author_uid = args.author_uid
             server.repository = args.repository
             server.state = state
