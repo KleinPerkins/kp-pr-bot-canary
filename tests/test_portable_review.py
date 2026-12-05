@@ -93,7 +93,11 @@ class ReviewContractTests(unittest.TestCase):
         redacted = {key: value for key, value in rules.items() if key != 'bypass_actors'}
         api.call.side_effect = [redacted, []]
         self.assertEqual(runner.review_records(api, '/repos/KleinPerkins/kp-pr-bot-canary', 2, policy), [])
-        for changed in (dict(rules, bypass_actors=[]), dict(redacted, updated_at='2026-12-05T09:00:00Z')):
+        policy['portable_review_tag_ruleset_revision'] = '2026-12-05T09:23:48.478-08:00'
+        api.call.side_effect = [dict(redacted, updated_at='2026-12-05T17:23:48.478Z'), []]
+        self.assertEqual(runner.review_records(api, '/repos/KleinPerkins/kp-pr-bot-canary', 2, policy), [])
+        for changed in (dict(rules, bypass_actors=[], updated_at='2026-12-05T17:23:48.478Z'),
+                        dict(redacted, updated_at='2026-12-05T17:23:48.479Z')):
             api.call.side_effect = [changed]
             with self.assertRaisesRegex(contract.Invalid, 'protections'):
                 runner.review_records(api, '/repos/KleinPerkins/kp-pr-bot-canary', 2, policy)

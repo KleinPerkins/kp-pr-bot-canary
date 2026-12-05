@@ -238,13 +238,12 @@ def decode_record(body, keys=None, sequence=None):
 def verify_review_ref_guard(read, policy):
     ruleset_id = policy.get('portable_review_tag_ruleset')
     writer = policy.get('portable_review_tag_writer')
-    enrolled_at = policy.get('portable_review_tag_ruleset_revision')
+    enrolled_at = timestamp(policy.get('portable_review_tag_ruleset_revision'))
     require(type(ruleset_id) is int and ruleset_id > 0 and type(writer) is int and writer > 0,
             'missing protected review tag enrollment')
-    timestamp(enrolled_at)
     ruleset = read(f'/rulesets/{ruleset_id}')
     require(ruleset.get('id') == ruleset_id and ruleset.get('target') == 'tag'
-            and ruleset.get('enforcement') == 'active' and ruleset.get('updated_at') == enrolled_at
+            and ruleset.get('enforcement') == 'active' and timestamp(ruleset.get('updated_at')) == enrolled_at
             and ruleset.get('conditions') == {'ref_name': {'include': ['refs/tags/dev-review/*/*'], 'exclude': []}}
             and {rule['type'] for rule in ruleset['rules']} >= {'creation', 'update', 'deletion'},
             'review tag protections cannot be verified')
