@@ -14,7 +14,7 @@ PR_ENV = {"CI_HEAD_SHA": "${{ github.event.pull_request.head.sha }}",
           "CI_BASE_SHA": "${{ github.event.pull_request.base.sha }}"}
 CODE = {"scripts/verify.py", "tests/test_canary_contract.py", "tests/test_ci.py"}
 OPTIONAL_CODE = {"scripts/local_review.py", "tests/test_local_review.py", "scripts/reviewer_app.py", "tests/test_reviewer_app.py", "scripts/create_review_pr.py", "tests/test_create_review_pr.py"}
-PORTABLE = ['scripts/review_contract.py', 'scripts/review_runner.py', 'scripts/review_followups.py', 'tests/test_portable_review.py', '.github/workflows/review-followups.yml']
+PORTABLE = ['scripts/review_contract.py', 'scripts/review_broker.py', 'scripts/review_runner.py', 'scripts/review_followups.py', 'tests/test_portable_review.py', '.github/workflows/review-followups.yml']
 OPTIONAL_CODE.update(path for path in PORTABLE if path.endswith(".py"))
 OWNER_RULES = {"/.github/** @KleinPerkins", "/.github/pr-automation.json @KleinPerkins",
                "/.github/pr-verification.json @KleinPerkins", "/_ops/** @KleinPerkins",

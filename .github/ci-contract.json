@@ -54,6 +54,7 @@
     "tests/test_create_review_pr.py",
     "docs/pr-creation.md",
     "scripts/review_contract.py",
+    "scripts/review_broker.py",
     "scripts/review_runner.py",
     "scripts/review_followups.py",
     "tests/test_portable_review.py",

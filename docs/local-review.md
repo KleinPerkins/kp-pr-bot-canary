@@ -165,3 +165,44 @@ record actual `account/read` and a harmless fresh review for each enrolled
 account. Mocked fixtures do not establish that qualification. Auth/config
 failures leave the gate blocked; no login, account switching or API billing is
 performed automatically.
+
+### Signed review enrollment
+
+Source staging supplies the broker and verification support. A protected
+enrollment activates signing by recording the runner's Ed25519 public keys
+in `portable_review_signers`, the dedicated publishing App ID in
+`portable_review_tag_writer`, and the active tag ruleset ID and GitHub
+`updated_at` value in `portable_review_tag_ruleset` and
+`portable_review_tag_ruleset_revision`. All fields belong to the protected
+base. Allow only the broker App to bypass creation, update, and deletion in
+`refs/tags/dev-review/*/*`. The owner must verify the bypass list before
+pinning the GitHub ruleset revision. Read-only consumers compare that revision
+and verify the bypass list whenever GitHub provides it.
+
+Install the protected runner source under a dedicated non-root Unix account.
+Only that account can read the signing key, the publishing App private key,
+and the reviewer configuration. The author account runs Factory or another
+client and may reach the Unix socket. Configure the broker with the author
+UID, exact repository, and dedicated socket group containing only the author
+and broker. Use separate protected directories for its source,
+private state, key files, and socket. The broker verifies the peer UID and
+pulls the PR from the fixed public repository, checks its installed source
+against protected main, and obtains a fresh report through an enrolled
+hosted or local route. Signed local HTTP review uses a Unix socket with a
+verified service UID outside the author account. Unauthenticated loopback
+HTTP is a legacy transport. The author can send a PR number and optionally choose
+among vetted routes. The request format has no report submission field.
+
+An author invokes `review_runner.py request --broker-socket PATH --state PATH
+--pr NUMBER`, then uses the existing `ready` command once a signed review
+passes. The broker signs the record, including its exact PR tuple and history
+sequence, and appends it as a protected Git tag. In signed mode the App and
+readiness use this history, including earlier blockers. GitHub comment
+permissions grant no authority over signed admission. The follow-up workflow
+uses the record covered by the App approval on the merged revision.
+
+Prove the canary with separate runner and author accounts and an owner-read
+tag ruleset. Run Factory with the Codex executable and configuration denied.
+Verify that the author cannot read either key, create a protected review ref,
+or clear the gate with a comment. Then verify the broker's accepted signature,
+exact hosted CI, App squash and any resulting P3 issue on the public canary.

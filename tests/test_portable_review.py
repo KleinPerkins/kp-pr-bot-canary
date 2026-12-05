@@ -1,5 +1,10 @@
 import json
 import subprocess
+import os
+import socket
+import subprocess
+import os
+import socket
 import sys
 import tempfile
 import unittest
@@ -10,6 +15,7 @@ from unittest.mock import Mock, patch
 SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 import review_runner as runner
+import review_broker as broker
 import review_followups as followups
 
 contract = runner.contract
@@ -49,6 +55,88 @@ def comment(value, identity):
 
 
 class ReviewContractTests(unittest.TestCase):
+    def test_only_signed_review_enters_protected_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            key = Path(tmp) / 'runner'
+            subprocess.run([contract.SSH_KEYGEN, '-q', '-t', 'ed25519', '-N', '', '-f', str(key)], check=True)
+            keys = contract.review_keys({'portable_review_signers': {
+                'canary': ' '.join(key.with_suffix('.pub').read_text().split()[:2])}})
+            current = target()
+            review = record(report('P3'), current)
+            signed = contract.sign_record(review, 'canary', key, 1)
+            verified = comment(signed, 1)
+            now = datetime.now(timezone.utc)
+            result, _ = contract.choose_record([verified], current, now, runner.creation.OWNER_ID, keys=keys)
+            self.assertEqual(result, review)
+            for invalid in (comment(review, 1), comment(signed, 2),
+                            comment(dict(signed, record=dict(review, route='other')), 1)):
+                with self.assertRaises(contract.Invalid):
+                    contract.choose_record([invalid], current, now, runner.creation.OWNER_ID, keys=keys)
+            with self.assertRaises(contract.Invalid):
+                contract.choose_record([verified], dict(current, head_sha='f' * 40), now,
+                                       runner.creation.OWNER_ID, keys=keys)
+
+    def test_signed_history_uses_only_protected_refs(self):
+        api = Mock()
+        policy = {'portable_review_signers': {'canary': 'ssh-ed25519 ' + 'A' * 68},
+                  'portable_review_tag_writer': 23, 'portable_review_tag_ruleset': 24,
+                  'portable_review_tag_ruleset_revision': '2026-12-05T08:00:00Z'}
+        rules = {'id': 24, 'target': 'tag', 'enforcement': 'active', 'updated_at': '2026-12-05T08:00:00Z',
+                 'conditions': {'ref_name': {'include': ['refs/tags/dev-review/*/*'], 'exclude': []}},
+                 'bypass_actors': [{'actor_id': 23, 'actor_type': 'Integration', 'bypass_mode': 'always'}],
+                 'rules': [{'type': name} for name in ('creation', 'update', 'deletion')]}
+        api.call.side_effect = [rules, []]
+        self.assertEqual(runner.review_records(api, '/repos/KleinPerkins/kp-pr-bot-canary', 2, policy), [])
+        self.assertEqual([args.args[1] for args in api.call.call_args_list],
+                         ['/repos/KleinPerkins/kp-pr-bot-canary/rulesets/24',
+                          '/repos/KleinPerkins/kp-pr-bot-canary/git/matching-refs/tags/dev-review/2/'])
+        redacted = {key: value for key, value in rules.items() if key != 'bypass_actors'}
+        api.call.side_effect = [redacted, []]
+        self.assertEqual(runner.review_records(api, '/repos/KleinPerkins/kp-pr-bot-canary', 2, policy), [])
+        for changed in (dict(rules, bypass_actors=[]), dict(redacted, updated_at='2026-12-05T09:00:00Z')):
+            api.call.side_effect = [changed]
+            with self.assertRaisesRegex(contract.Invalid, 'protections'):
+                runner.review_records(api, '/repos/KleinPerkins/kp-pr-bot-canary', 2, policy)
+
+    def test_broker_rejects_caller_selected_review_bytes(self):
+        client, server = socket.socketpair()
+        with tempfile.TemporaryDirectory() as tmp, client, server:
+            client.sendall(b'{"pr":2,"routes":[],"report":{"coverage":"complete"}}\n')
+            service = Mock(author_uid=os.getuid(), state=Path(tmp), routes=[])
+            with patch.object(broker, 'review') as invoke:
+                broker.Request(server, None, service)
+            self.assertEqual(client.recv(128), b'"unavailable"\n')
+            invoke.assert_not_called()
+
+    def test_broker_installation_writes_are_limited_to_review_refs(self):
+        installation = broker.Installation('KleinPerkins/kp-pr-bot-canary', 42, 73, None)
+        with patch.object(installation, 'installation_token') as token:
+            for verb, path in (('POST', '/repos/KleinPerkins/kp-pr-bot-canary/pulls'),
+                               ('PATCH', '/repos/KleinPerkins/kp-pr-bot-canary/git/refs/tags/dev-review/2/1'),
+                               ('GET', '/repos/KleinPerkins/other')):
+                with self.assertRaises(ValueError):
+                    installation.call(verb, path)
+        token.assert_not_called()
+
+    def test_signed_broker_requires_distinct_local_model_peer(self):
+        for route in ({'kind': 'local'}, {'kind': 'local-socket', 'service_uid': 502}):
+            with self.assertRaises(ValueError):
+                broker.protected_route(route, author_uid=502)
+        route = {'kind': 'local-socket', 'service_uid': 503}
+        self.assertEqual(broker.protected_route(route, author_uid=502), route)
+
+    def test_local_model_peer_checked_before_request_bytes(self):
+        connection = Mock()
+        connection.__enter__ = Mock(return_value=connection)
+        connection.__exit__ = Mock(return_value=False)
+        with patch.object(runner.socket, 'socket', return_value=connection), \
+             patch.object(runner, 'peer_uid', return_value=502), \
+             patch.object(runner.http.client, 'HTTPConnection') as http:
+            with self.assertRaisesRegex(contract.Invalid, 'identity differs'):
+                runner.local_socket_response({'socket': '/tmp/reviewer.sock', 'service_uid': 503,
+                                              'timeout': 5}, b'review packet', Mock())
+        http.assert_not_called()
+
     def test_shared_calibration(self):
         for scenario, data, expected in [
             ('clean', report(), 'pass'), ('style only', report(), 'pass'),
@@ -172,7 +260,7 @@ class ReviewRunnerTests(unittest.TestCase):
             ([OSError(), (report('P3'), b'fixture')], 'pass', 2),
             ([(report('P2'), b'fixture')], 'fail', 1),
             ([OSError(), OSError()], 'unavailable', 2)]:
-            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as tmp,                     patch.object(runner, 'target', return_value=({'user': owner}, current['base_sha'])),                     patch.object(runner, 'freeze', return_value={'tuple': current}.copy()) as freeze,                     patch.object(runner, 'page_comments', return_value=[]),                     patch.object(runner, 'invoke', side_effect=attempts) as invoke:
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as tmp,                     patch.object(runner, 'target', return_value=({'user': owner}, current['base_sha'])),                     patch.object(runner, 'freeze', return_value={'tuple': current}.copy()) as freeze,                     patch.object(runner, 'base_review_policy', return_value={}), patch.object(runner, 'page_comments', return_value=[]),                     patch.object(runner, 'invoke', side_effect=attempts) as invoke:
                 freeze.side_effect = lambda *args: {'tuple': current}
                 self.assertEqual(runner.capture(api, Path(tmp), None, current['repository'], 2, routes, []),
                                  expected)
