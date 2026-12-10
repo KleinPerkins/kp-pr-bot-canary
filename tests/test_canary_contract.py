@@ -8,12 +8,12 @@ import stat
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SHARDS = {'contract': ['tests/test_canary_contract.py'], 'ci-negative': ['tests/test_ci.py'], 'local-review': ['tests/test_local_review.py', 'tests/test_create_review_pr.py'], 'app-gate': ['tests/test_reviewer_app.py', 'tests/test_portable_review.py']}
+SHARDS = {'contract': ['tests/test_canary_contract.py'], 'ci-negative': ['tests/test_ci.py'], 'local-review': ['tests/test_local_review.py', 'tests/test_create_review_pr.py'], 'app-gate': ['tests/test_reviewer_app.py', 'tests/test_portable_review.py', 'tests/test_shared_ci_pilot.py', 'tests/test_signed_pin_integration.py']}
 CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 PR_ENV = {"CI_HEAD_SHA": "${{ github.event.pull_request.head.sha }}",
           "CI_BASE_SHA": "${{ github.event.pull_request.base.sha }}"}
 CODE = {"scripts/verify.py", "tests/test_canary_contract.py", "tests/test_ci.py"}
-OPTIONAL_CODE = {"scripts/local_review.py", "tests/test_local_review.py", "scripts/reviewer_app.py", "tests/test_reviewer_app.py", "scripts/create_review_pr.py", "tests/test_create_review_pr.py"}
+OPTIONAL_CODE = {"scripts/local_review.py", "tests/test_local_review.py", "scripts/reviewer_app.py", "tests/test_reviewer_app.py", "scripts/create_review_pr.py", "tests/test_create_review_pr.py", "scripts/delivery_v1/ci.py", "tests/test_shared_ci_pilot.py", "tests/test_signed_pin_integration.py"}
 PORTABLE = ['scripts/review_contract.py', 'scripts/review_broker.py', 'scripts/review_runner.py', 'scripts/review_followups.py', 'tests/test_portable_review.py', '.github/workflows/review-followups.yml']
 OPTIONAL_CODE.update(path for path in PORTABLE if path.endswith(".py"))
 OWNER_RULES = {"/.github/** @KleinPerkins", "/.github/pr-automation.json @KleinPerkins",
@@ -56,7 +56,7 @@ def check_policy(root: Path) -> None:
                                                "scripts/reviewer_app.py", "tests/test_reviewer_app.py",
                                                "docs/github-delivery.md", ".github/review-enrollments.json",
                                                "scripts/create_review_pr.py", "tests/test_create_review_pr.py",
-                                               "docs/pr-creation.md"] + PORTABLE, "integration allowlist drift")
+                                               "docs/pr-creation.md"] + PORTABLE + ["scripts/delivery_v1/ci.py", "tests/test_shared_ci_pilot.py", "tests/test_signed_pin_integration.py"], "integration allowlist drift")
     require(policy["legacy"] == {"mode":"historical-until-control-cutover",
                                 "files":[".github/pr-automation.json", ".github/pr-recipe.json",
                                          ".github/pr-automation.lock.json", ".github/pr-verification.json"],

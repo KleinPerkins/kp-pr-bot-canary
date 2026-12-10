@@ -27,7 +27,9 @@
     ],
     "app-gate": [
       "tests/test_reviewer_app.py",
-      "tests/test_portable_review.py"
+      "tests/test_portable_review.py",
+      "tests/test_shared_ci_pilot.py",
+      "tests/test_signed_pin_integration.py"
     ]
   },
   "protected_paths": [
@@ -58,7 +60,10 @@
     "scripts/review_runner.py",
     "scripts/review_followups.py",
     "tests/test_portable_review.py",
-    ".github/workflows/review-followups.yml"
+    ".github/workflows/review-followups.yml",
+    "scripts/delivery_v1/ci.py",
+    "tests/test_shared_ci_pilot.py",
+    "tests/test_signed_pin_integration.py"
   ],
   "legacy": {
     "mode": "historical-until-control-cutover",

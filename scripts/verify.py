@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -11,9 +13,29 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-SHARDS = {'contract': ['tests/test_canary_contract.py'], 'ci-negative': ['tests/test_ci.py'], 'local-review': ['tests/test_local_review.py', 'tests/test_create_review_pr.py'], 'app-gate': ['tests/test_reviewer_app.py', 'tests/test_portable_review.py']}
+SHARDS = {'contract': ['tests/test_canary_contract.py'], 'ci-negative': ['tests/test_ci.py'], 'local-review': ['tests/test_local_review.py', 'tests/test_create_review_pr.py'], 'app-gate': ['tests/test_reviewer_app.py', 'tests/test_portable_review.py', 'tests/test_shared_ci_pilot.py', 'tests/test_signed_pin_integration.py']}
+_NATIVE_SHARDS = sorted(SHARDS.keys())
 IDENTITY_KEYS = ("repository", "repository_id", "event", "revision", "workflow_sha",
                  "run_id", "run_attempt", "ref", "head_sha", "base_sha", "workflow_ref", "workflow")
+
+
+def _contract_digest() -> str:
+    """Derive contract SHA-256 from the trusted ci-contract.json on disk. Fails if missing."""
+    path = ROOT / ".github" / "ci-contract.json"
+    if not path.exists():
+        raise ContractError('ci-contract.json missing')
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _emit_shared_receipt(identity: dict[str, str]) -> None:
+    """Emit the DEV_DELIVERY_CI_V1 shared receipt after native shards pass."""
+    _spec = importlib.util.spec_from_file_location(
+        "delivery_ci", ROOT / "scripts" / "delivery_v1" / "ci.py"
+    )
+    delivery_ci = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(delivery_ci)
+    digest = _contract_digest()
+    print(delivery_ci.encode(identity, _NATIVE_SHARDS, digest))
 
 
 class ContractError(ValueError):
@@ -111,6 +133,7 @@ def main() -> None:
         expected = identity(dict(os.environ))
         check_checkout(expected)
         validate_aggregate(json.loads(os.environ.get("CI_NEEDS", "null")), expected)
+        _emit_shared_receipt(expected)
         print("CANARY_CI_AGGREGATE_V1 " + json.dumps({"schema": "canary-ci-aggregate/v1", "identity": expected, "result": "success"}, sort_keys=True, separators=(",", ":")))
         print("ci-required: every required shard passed for this exact run and revision")
 
