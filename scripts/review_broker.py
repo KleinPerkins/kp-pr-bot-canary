@@ -4,6 +4,7 @@ import argparse
 import base64
 import importlib.util
 import os
+import socket
 import socketserver
 import stat
 import subprocess
@@ -184,6 +185,29 @@ class Request(socketserver.StreamRequestHandler):
             pass
 
 
+def _remove_stale_socket(path):
+    """Unlink a verified stale broker socket so a fresh bind can succeed.
+
+    A prior run that exited without cleanup can leave a socket file behind; a
+    reboot makes this recur because the bind then fails before the server's own
+    cleanup ever runs. Only the expected socket path is considered, and only when
+    it is a socket with no live listener. A live listener, a non-socket file, or
+    any other condition is left untouched so the bind fails closed.
+    """
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISSOCK(info.st_mode):
+        return
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        if probe.connect_ex(str(path)) != 0:
+            path.unlink()
+    finally:
+        probe.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repository', required=True, choices=(runner.creation.REPOSITORY,))
@@ -215,6 +239,7 @@ def main():
             'broker must belong to the enrolled socket group')
     socket_path = controlled_path(args.socket.parent) / args.socket.name
     require(socket_path.parent.stat().st_uid == os.getuid(), 'broker must own the socket directory')
+    _remove_stale_socket(socket_path)
     with socketserver.UnixStreamServer(str(socket_path), Request) as server:
         try:
             # File permissions reject other users before they enter the request queue.

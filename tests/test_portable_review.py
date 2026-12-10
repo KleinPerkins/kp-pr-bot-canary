@@ -2,6 +2,8 @@ import json
 import subprocess
 import os
 import socket
+import socketserver
+import stat
 import subprocess
 import os
 import socket
@@ -192,6 +194,58 @@ class ReviewContractTests(unittest.TestCase):
         entry['user']['id'] = 0
         with self.assertRaises(contract.Invalid):
             contract.choose_record([entry], target(), datetime.now(timezone.utc), runner.creation.OWNER_ID)
+
+
+class BrokerStaleSocketTests(unittest.TestCase):
+    """The broker unlinks only a verified stale socket before binding (TASK-7)."""
+
+    def test_stale_socket_without_listener_is_unlinked_and_bind_succeeds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'broker.sock'
+            # A prior run left a socket file behind with no listener (post-reboot stale socket).
+            stale = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            stale.bind(str(path))
+            stale.close()
+            self.assertTrue(path.exists())
+            self.assertTrue(stat.S_ISSOCK(path.lstat().st_mode))
+            broker._remove_stale_socket(path)
+            self.assertFalse(path.exists())
+            # The bind now succeeds where it previously failed with EADDRINUSE.
+            server = socketserver.UnixStreamServer(str(path), broker.Request)
+            try:
+                self.assertTrue(path.exists())
+            finally:
+                server.server_close()
+                path.unlink(missing_ok=True)
+
+    def test_live_socket_with_listener_is_not_unlinked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'broker.sock'
+            listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            listener.bind(str(path))
+            listener.listen(1)
+            try:
+                broker._remove_stale_socket(path)
+                # A live listener owns the socket; it must survive untouched.
+                self.assertTrue(path.exists())
+                self.assertTrue(stat.S_ISSOCK(path.lstat().st_mode))
+            finally:
+                listener.close()
+                path.unlink(missing_ok=True)
+
+    def test_non_socket_file_is_left_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'not-a-socket'
+            path.write_text('inert fixture\n')
+            broker._remove_stale_socket(path)
+            # Only sockets are ever unlinked; a regular file is left for the bind to fail closed.
+            self.assertTrue(path.exists())
+
+    def test_missing_socket_path_is_a_noop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'absent.sock'
+            broker._remove_stale_socket(path)
+            self.assertFalse(path.exists())
 
 
 class ReviewRunnerTests(unittest.TestCase):

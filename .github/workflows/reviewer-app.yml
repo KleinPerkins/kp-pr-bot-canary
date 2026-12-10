@@ -55,7 +55,7 @@
           "with": {
             "ref": "${{ github.workflow_sha }}",
             "persist-credentials": false,
-            "sparse-checkout": "scripts/reviewer_app.py\nscripts/review_contract.py\n.github/review-enrollments.json\n",
+            "sparse-checkout": "scripts/reviewer_app.py\nscripts/review_contract.py\nscripts/delivery_v1/ci.py\n.github/review-enrollments.json\n.github/ci-contract.json\n",
             "sparse-checkout-cone-mode": false
           }
         },

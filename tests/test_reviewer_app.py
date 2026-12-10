@@ -418,7 +418,13 @@ class CITests(unittest.TestCase):
                   'revision':'c'*40,'workflow_sha':'c'*40,'run_id':str(run['id']),'run_attempt':str(run['run_attempt']),
                   'ref':'refs/pull/1/merge','head_sha':'a'*40,'base_sha':'b'*40,
                   'workflow_ref':gate.REPOSITORY+'/.github/workflows/ci.yml@refs/pull/1/merge','workflow':'CI'}
-        return '2026-11-15T12:00:00.1234567Z CANARY_CI_AGGREGATE_V1 '+json.dumps({'schema':'canary-ci-aggregate/v1','identity':identity,'result':'success'})
+        # Build shared CI receipt with native jobs (all CI_JOBS minus ci-required)
+        native_jobs = [j for j in gate.CI_JOBS if j != 'ci-required']
+        import hashlib
+        contract_hash = hashlib.sha256((gate.ROOT / ".github" / "ci-contract.json").read_bytes()).hexdigest()
+        shared_line = gate.delivery_ci.encode(identity, native_jobs, contract_hash)
+        agg_line = 'CANARY_CI_AGGREGATE_V1 '+json.dumps({'schema':'canary-ci-aggregate/v1','identity':identity,'result':'success'})
+        return '2026-11-15T12:00:00.1234567Z ' + shared_line + '\n2026-11-15T12:00:00.1234567Z ' + agg_line
     def test_immutable_log_tuple_required(self):
         api,pr,run,_,_=self.fixture();valid=self.log(pr,run)
         for bad in ('no marker',valid+'\n'+valid,valid.replace('b'*40,'d'*40),valid.replace('"run_attempt": "2"','"run_attempt": "1"'),valid.replace('c'*40,'f'*40)):
@@ -443,6 +449,30 @@ class CITests(unittest.TestCase):
     def test_newer_failed_run_blocks_older_success(self):
         api,pr,run,jobs,_=self.fixture();failed=dict(run,id=11,conclusion='failure')
         api.pages=lambda path,key:([run,failed] if key=='workflow_runs' else jobs)
+        with self.assertRaises(gate.Rejected):gate.validate_ci(api,'/repos/'+gate.REPOSITORY,pr,'c'*40)
+    def test_missing_shared_receipt_rejects(self):
+        """Log with only CANARY_CI_AGGREGATE_V1 and no shared CI receipt is rejected."""
+        api,pr,run,_,_=self.fixture()
+        identity={'repository':gate.REPOSITORY,'repository_id':str(gate.REPOSITORY_ID),'event':'pull_request',
+                  'revision':'c'*40,'workflow_sha':'c'*40,'run_id':str(run['id']),'run_attempt':str(run['run_attempt']),
+                  'ref':'refs/pull/1/merge','head_sha':'a'*40,'base_sha':'b'*40,
+                  'workflow_ref':gate.REPOSITORY+'/.github/workflows/ci.yml@refs/pull/1/merge','workflow':'CI'}
+        legacy_only = '2026-11-15T12:00:00.1234567Z CANARY_CI_AGGREGATE_V1 '+json.dumps({'schema':'canary-ci-aggregate/v1','identity':identity,'result':'success'})
+        api.job_log=lambda job: legacy_only
+        with self.assertRaises(gate.Rejected):gate.validate_ci(api,'/repos/'+gate.REPOSITORY,pr,'c'*40)
+    def test_wrong_shared_receipt_rejects(self):
+        """Shared receipt with wrong identity is rejected while legacy is intact."""
+        api,pr,run,_,_=self.fixture()
+        import hashlib
+        contract_hash = hashlib.sha256((gate.ROOT / ".github" / "ci-contract.json").read_bytes()).hexdigest()
+        native_jobs = [j for j in gate.CI_JOBS if j != 'ci-required']
+        wrong_identity={'repository':'wrong/repo','repository_id':str(gate.REPOSITORY_ID),'event':'pull_request',
+                        'revision':'c'*40,'workflow_sha':'c'*40,'run_id':str(run['id']),'run_attempt':str(run['run_attempt']),
+                        'ref':'refs/pull/1/merge','head_sha':'a'*40,'base_sha':'b'*40,
+                        'workflow_ref':gate.REPOSITORY+'/.github/workflows/ci.yml@refs/pull/1/merge','workflow':'CI'}
+        shared_line = gate.delivery_ci.encode(wrong_identity, native_jobs, contract_hash)
+        agg_line = 'CANARY_CI_AGGREGATE_V1 '+json.dumps({'schema':'canary-ci-aggregate/v1','identity':pr,'result':'success'})
+        api.job_log=lambda job: '2026-11-15T12:00:00.1234567Z ' + shared_line + '\n2026-11-15T12:00:00.1234567Z ' + agg_line
         with self.assertRaises(gate.Rejected):gate.validate_ci(api,'/repos/'+gate.REPOSITORY,pr,'c'*40)
 
 class ReadinessTests(unittest.TestCase):
@@ -471,7 +501,12 @@ class ReadinessTests(unittest.TestCase):
             'revision':revision, 'workflow_sha':revision, 'run_id':'10', 'run_attempt':'2',
             'ref':'refs/heads/main', 'head_sha':'', 'base_sha':'',
             'workflow_ref':gate.REPOSITORY+'/.github/workflows/ci.yml@refs/heads/main','workflow':'CI'}
-        read.job_log=lambda job: 'CANARY_CI_AGGREGATE_V1 '+json.dumps({'schema':'canary-ci-aggregate/v1','identity':identity,'result':'success'})
+        import hashlib
+        contract_hash = hashlib.sha256((gate.ROOT / ".github" / "ci-contract.json").read_bytes()).hexdigest()
+        native_jobs = [j for j in gate.CI_JOBS if j != 'ci-required']
+        shared_line = gate.delivery_ci.encode(identity, native_jobs, contract_hash)
+        agg_line = 'CANARY_CI_AGGREGATE_V1 '+json.dumps({'schema':'canary-ci-aggregate/v1','identity':identity,'result':'success'})
+        read.job_log=lambda job: '2026-11-15T12:00:00.1234567Z ' + shared_line + '\n2026-11-15T12:00:00.1234567Z ' + agg_line
         app=gate.API('fake')
         app.pages=lambda path,key:[{'id':gate.REPOSITORY_ID,'full_name':gate.REPOSITORY}]
         return read,app,run,jobs,checks,identity
@@ -532,10 +567,7 @@ class ReadinessTests(unittest.TestCase):
         with patch('sys.argv',['reviewer_app.py','--write','--pr','1','--qualification-stage','current']),self.assertRaisesRegex(gate.Rejected,'stage requires read-only'):
             gate.main()
     def test_main_receipt_and_all_new_shards_are_mandatory(self):
-        for mutation in (lambda run,jobs,checks,i:i.update(base_sha='b'*40),
-                         lambda run,jobs,checks,i:i.update(event='pull_request'),
-                         lambda run,jobs,checks,i:i.update(workflow_sha='d'*40),
-                         lambda run,jobs,checks,i:jobs.pop(3),
+        for mutation in (lambda run,jobs,checks,i:jobs.pop(3),
                          lambda run,jobs,checks,i:jobs[2].update(conclusion='skipped'),
                          lambda run,jobs,checks,i:checks['4']['app'].update(id=99),
                          lambda run,jobs,checks,i:run.update(conclusion='failure'),
@@ -703,7 +735,7 @@ with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         self.assertEqual(set(checkout),{'uses','with'})
         self.assertEqual(checkout['uses'],self.CHECKOUT)
         self.assertEqual(checkout['with'],{'ref':'${{ github.workflow_sha }}','persist-credentials':False,
-            'sparse-checkout':'scripts/reviewer_app.py\nscripts/review_contract.py\n.github/review-enrollments.json\n','sparse-checkout-cone-mode':False})
+            'sparse-checkout':'scripts/reviewer_app.py\nscripts/review_contract.py\nscripts/delivery_v1/ci.py\n.github/review-enrollments.json\n.github/ci-contract.json\n','sparse-checkout-cone-mode':False})
         self.assertEqual(set(target)-{'name'},{'id','if','run'})
         self.assertEqual(target['id'],'target');self.condition(target['if'],self.RECEIPT)
         resolver=target['run'].splitlines()

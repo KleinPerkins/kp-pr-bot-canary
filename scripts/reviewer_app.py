@@ -40,6 +40,13 @@ _spec = importlib.util.spec_from_file_location('review_contract', Path(__file__)
 contract = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(contract)
 
+# Load the shared CI module from the pinned delivery_v1 path.
+_shared_ci_spec = importlib.util.spec_from_file_location(
+    'delivery_ci', ROOT / 'scripts' / 'delivery_v1' / 'ci.py'
+)
+delivery_ci = importlib.util.module_from_spec(_shared_ci_spec)
+_shared_ci_spec.loader.exec_module(delivery_ci)
+
 class Rejected(RuntimeError):
     pass
 
@@ -57,6 +64,14 @@ def timestamp(value):
     result = dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
     require(result.tzinfo is not None, 'timestamp has no timezone')
     return result
+
+
+def _contract_digest() -> str:
+    """Derive contract SHA-256 from the trusted ci-contract.json on disk. Fails if missing."""
+    path = ROOT / ".github" / "ci-contract.json"
+    if not path.exists():
+        raise Rejected('ci-contract.json missing')
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 class API:
     def __init__(self, token, writable=False):
@@ -370,6 +385,14 @@ def validate_ci_log(log, pr, merge_sha, run):
         'workflow': 'CI'}
     require(receipts[0] == {'schema': 'canary-ci-aggregate/v1', 'identity': expected, 'result': 'success'},
             'tested CI revision/base/head/run drift')
+    # Verify the shared DEV_DELIVERY_CI_V1 receipt (required for candidate App).
+    require(delivery_ci.MARKER in log, 'missing shared CI receipt')
+    native_jobs = [j for j in CI_JOBS if j != 'ci-required']
+    digest = _contract_digest()
+    try:
+        delivery_ci.verify(log, expected, native_jobs, digest)
+    except ValueError as exc:
+        raise Rejected('shared CI receipt mismatch: ' + str(exc)) from None
 
 def validate_ci(api, prefix, pr, merge_sha):
     workflow = api.request(prefix + '/actions/workflows/ci.yml')
@@ -425,17 +448,14 @@ def snapshot(api, number, policy, policy_hash, now):
     current = {'repository': REPOSITORY, 'repository_id': REPOSITORY_ID, 'head_sha': pr['head']['sha'],
                'base_sha': base, 'merge_base_sha': merge_base, 'diff_sha256': diff_hash, 'policy_sha256': policy_hash}
     keys = contract.review_keys(policy) if policy.get('portable_review') == 'v2' else None
-    if keys is None:
-        comments = api.pages(prefix + f'/issues/{number}/comments')
-    else:
-        read = lambda path: api.request(prefix + path)
-        contract.verify_review_ref_guard(read, policy)
-        comments = contract.signed_records(read, number)
     if policy.get('portable_review') == 'v2':
         current.update(pr=pr['number'], pr_node_id=pr['node_id'])
         origin = {'github_user_id': pr['user']['id'], 'pr_node_id': pr['node_id']}
-        receipt, _ = contract.choose_record(comments, current, now, OWNER_ID, keys=keys)
+        read = lambda path: api.request(prefix + path)
+        contract.verify_review_ref_guard(read, policy)
+        receipt = contract.admit_signed_review(read, policy, current, now)
     else:
+        comments = api.pages(prefix + f'/issues/{number}/comments')
         origin = choose_origin(comments, policy, pr, now)
         receipt = choose_receipt(comments, policy, current, policy_hash, now, origin)
     ci = validate_ci(api, prefix, pr, merge_sha)

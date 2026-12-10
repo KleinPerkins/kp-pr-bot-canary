@@ -1,6 +1,7 @@
 """Provider-neutral review packets and admission records."""
 import hashlib
 import json
+from copy import deepcopy
 import os
 import re
 import subprocess
@@ -25,7 +26,9 @@ P0: concrete path to severe harm. P1: broken core behavior, significant security
 boundary failure or serious recovery failure. P2: concrete material defect,
 regression or material violation of a mandatory policy. P3: a real low-impact
 problem with an independently verifiable improvement. Only P0–P2 block.
-Omit style, formatting and speculative refactors.
+Omit style, formatting and speculative refactors. Findings describe defects
+still present in the candidate. Working behavior, implemented safeguards and
+passing checks may inform the summary. They are never findings of any severity.
 Each finding has id, severity, path, line, title, trigger, observed, expected,
 consequence and acceptance (a concrete verification step). For a persisting
 finding use its prior id. Carry forward actionable P3 findings that still apply. Each resolution has id and evidence explaining what
@@ -39,6 +42,12 @@ def object_schema(fields):
 
 
 _TEXT = {'type': 'string'}
+FINDING_ID = r'[A-Za-z0-9_-]{1,64}'
+REPORT_ITEM_LIMIT = 40
+SUMMARY_LIMIT = 2000
+TITLE_LIMIT = 140
+EVIDENCE_LIMIT = 1600
+PATH_LIMIT = 400
 _REPORT_FINDING = object_schema(dict.fromkeys(
     ('id', 'path', 'title', 'trigger', 'observed', 'expected', 'consequence', 'acceptance'), _TEXT)
     | {'line': {'type': 'integer'}, 'severity': {'type': 'string', 'enum': ['P0', 'P1', 'P2', 'P3']}})
@@ -48,6 +57,52 @@ REPORT_SCHEMA = object_schema({
     'findings': {'type': 'array', 'items': _REPORT_FINDING},
     'resolutions': {'type': 'array', 'items': object_schema({'id': _TEXT, 'evidence': _TEXT})},
 })
+
+P3_ACTION_SCHEMA = object_schema({
+    'actions': {'type': 'array', 'maxItems': REPORT_ITEM_LIMIT, 'items': object_schema({
+        'id': {'type': 'string', 'pattern': '^' + FINDING_ID + '$'},
+        'title': {'type': 'string', 'minLength': 1, 'maxLength': TITLE_LIMIT},
+        **dict.fromkeys(('remaining_gap', 'proposed_change', 'acceptance'),
+                        {'type': 'string', 'minLength': 1, 'maxLength': EVIDENCE_LIMIT}),
+    })},
+})
+
+
+def validate_p3_actions(result, findings):
+    require(isinstance(result, dict) and set(result) == {'actions'}
+            and isinstance(result['actions'], list) and len(result['actions']) <= len(findings),
+            'invalid P3 assessment')
+    remaining = {finding['id'] for finding in findings}
+    for action in result['actions']:
+        require(isinstance(action, dict)
+                and set(action) == {'id', 'title', 'remaining_gap', 'proposed_change', 'acceptance'}
+                and matching(action['id'], FINDING_ID) and action['id'] in remaining
+                and bounded_text(action['title'], TITLE_LIMIT) and '\n' not in action['title']
+                and all(bounded_text(action[key], EVIDENCE_LIMIT)
+                        for key in ('remaining_gap', 'proposed_change', 'acceptance')),
+                'invalid P3 action')
+        remaining.remove(action['id'])
+    return result['actions']
+
+
+def local_report_schema():
+    """Tell the local grammar about the same bounds the broker enforces."""
+    schema = deepcopy(REPORT_SCHEMA)
+    fields = schema['properties']
+    fields['summary'] = {'type': 'string', 'minLength': 1, 'maxLength': SUMMARY_LIMIT}
+    for kind in ('findings', 'resolutions'):
+        fields[kind]['maxItems'] = REPORT_ITEM_LIMIT
+    finding = fields['findings']['items']['properties']
+    finding['id'] = {'type': 'string', 'pattern': '^' + FINDING_ID + '$'}
+    finding['path'] = {'type': 'string', 'minLength': 1, 'maxLength': PATH_LIMIT}
+    finding['line']['minimum'] = 1
+    for key in ('title', 'trigger', 'observed', 'expected', 'consequence', 'acceptance'):
+        finding[key] = {'type': 'string', 'minLength': 1,
+                        'maxLength': TITLE_LIMIT if key == 'title' else EVIDENCE_LIMIT}
+    resolution = fields['resolutions']['items']['properties']
+    resolution['id'] = finding['id'].copy()
+    resolution['evidence'] = {'type': 'string', 'minLength': 1, 'maxLength': EVIDENCE_LIMIT}
+    return schema
 
 
 class Invalid(ValueError):
@@ -90,31 +145,31 @@ def bounded_text(value, limit):
 def validate_report(report):
     require(isinstance(report, dict) and set(report) == {'coverage', 'summary', 'findings', 'resolutions'},
             'invalid report fields')
-    require(report['coverage'] in ('complete', 'incomplete') and bounded_text(report['summary'], 2000),
+    require(report['coverage'] in ('complete', 'incomplete') and bounded_text(report['summary'], SUMMARY_LIMIT),
             'invalid coverage or summary')
     fields = {'id', 'severity', 'path', 'line', 'title', 'trigger', 'observed', 'expected',
               'consequence', 'acceptance'}
     for key in ('findings', 'resolutions'):
-        require(isinstance(report[key], list) and len(report[key]) <= 40, 'invalid finding list')
+        require(isinstance(report[key], list) and len(report[key]) <= REPORT_ITEM_LIMIT, 'invalid finding list')
     ids = set()
     for finding in report['findings']:
         require(isinstance(finding, dict) and set(finding) == fields, 'invalid finding fields')
         identity = finding['id']
-        require(matching(identity, '[A-Za-z0-9_-]{1,64}') and identity not in ids, 'invalid finding ID')
+        require(matching(identity, FINDING_ID) and identity not in ids, 'invalid finding ID')
         ids.add(identity)
         path = finding['path']
-        require(bounded_text(path, 400) and not any(c in path for c in '\r\n\t\\')
+        require(bounded_text(path, PATH_LIMIT) and not any(c in path for c in '\r\n\t\\')
                 and not PurePosixPath(path).is_absolute() and str(PurePosixPath(path)) == path
                 and path != '.' and '..' not in PurePosixPath(path).parts, 'invalid finding path')
         require(type(finding['line']) is int and finding['line'] > 0
                 and finding['severity'] in ('P0', 'P1', 'P2', 'P3'), 'invalid finding severity or line')
-        require(all(bounded_text(finding[k], 140 if k == 'title' else 1600)
+        require(all(bounded_text(finding[k], TITLE_LIMIT if k == 'title' else EVIDENCE_LIMIT)
                     for k in ('title', 'trigger', 'observed', 'expected', 'consequence', 'acceptance'))
                 and '\n' not in finding['title'], 'missing actionable finding evidence')
     for row in report['resolutions']:
         require(isinstance(row, dict) and set(row) == {'id', 'evidence'}
-                and matching(row['id'], '[A-Za-z0-9_-]{1,64}') and row['id'] not in ids
-                and bounded_text(row['evidence'], 1600), 'invalid finding resolution')
+                and matching(row['id'], FINDING_ID) and row['id'] not in ids
+                and bounded_text(row['evidence'], EVIDENCE_LIMIT), 'invalid finding resolution')
         ids.add(row['id'])
     return report
 
@@ -153,7 +208,7 @@ def utc():
 
 
 def validate_record(record, current, now, *, passing=False, historical=False):
-    require(isinstance(record, dict) and set(record) == {'schema', 'id', 'tuple', 'route',
+    require(isinstance(record, dict) and set(record) - {'p3_actions'} == {'schema', 'id', 'tuple', 'route',
             'started_at', 'completed_at', 'rubric_sha256', 'capture_sha256', 'report', 'p3'}, 'invalid review record')
     require(record['schema'] == SCHEMA and validate_tuple(record['tuple']) == current
             and matching(record['id'], '[0-9a-f]{32}')
@@ -166,6 +221,8 @@ def validate_record(record, current, now, *, passing=False, historical=False):
     report = validate_report(record['report'])
     validate_report({'coverage': 'complete', 'summary': 'P3 queue', 'findings': record['p3'], 'resolutions': []})
     require(all(finding['severity'] == 'P3' for finding in record['p3']), 'invalid P3 queue')
+    if 'p3_actions' in record:
+        validate_p3_actions({'actions': record['p3_actions']}, record['p3'])
     require(not passing or verdict(report) == 'pass', 'review has blockers or incomplete coverage')
     return record
 
@@ -344,3 +401,16 @@ def choose_record(comments, current, now, sender_id, *, passing=True, historical
     if passing:
         require(not unresolved, 'earlier blocking findings remain open')
     return result, [dict(finding, reviewed_head=head) for head, finding in unresolved.values()]
+
+
+def admit_signed_review(read, policy, current, now):
+    """Validate the latest protected broker result against the current PR."""
+    keys = review_keys(policy)
+    require(keys is not None and policy.get('portable_review') == 'v2',
+            'signed review is not active')
+    require(policy.get('repository_id') == current['repository_id'],
+            'review policy belongs to a different repository')
+    verify_review_ref_guard(read, policy)
+    records = signed_records(read, current['pr'])
+    accepted, _ = choose_record(records, current, now, None, keys=keys)
+    return accepted
