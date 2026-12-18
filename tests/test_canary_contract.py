@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import runpy
 import stat
 import unittest
 
@@ -15,7 +16,8 @@ PR_ENV = {"CI_HEAD_SHA": "${{ github.event.pull_request.head.sha }}",
 CODE = {"scripts/verify.py", "tests/test_canary_contract.py", "tests/test_ci.py"}
 OPTIONAL_CODE = {"scripts/local_review.py", "tests/test_local_review.py", "scripts/reviewer_app.py", "tests/test_reviewer_app.py", "scripts/create_review_pr.py", "tests/test_create_review_pr.py"}
 PORTABLE = ['scripts/review_contract.py', 'scripts/review_broker.py', 'scripts/review_runner.py', 'scripts/review_followups.py', 'tests/test_portable_review.py', '.github/workflows/review-followups.yml']
-OPTIONAL_CODE.update(path for path in PORTABLE if path.endswith(".py"))
+NATIVE_SIGNING = ['scripts/protected_native_signing.py', 'tests/test_protected_native_signing.py']
+OPTIONAL_CODE.update(path for path in PORTABLE + NATIVE_SIGNING if path.endswith(".py"))
 OWNER_RULES = {"/.github/** @KleinPerkins", "/.github/pr-automation.json @KleinPerkins",
                "/.github/pr-verification.json @KleinPerkins", "/_ops/** @KleinPerkins",
                "/scripts/** @KleinPerkins", "/tests/** @KleinPerkins", "/docs/** @KleinPerkins",
@@ -56,7 +58,7 @@ def check_policy(root: Path) -> None:
                                                "scripts/reviewer_app.py", "tests/test_reviewer_app.py",
                                                "docs/github-delivery.md", ".github/review-enrollments.json",
                                                "scripts/create_review_pr.py", "tests/test_create_review_pr.py",
-                                               "docs/pr-creation.md"] + PORTABLE, "integration allowlist drift")
+                                               "docs/pr-creation.md"] + PORTABLE + NATIVE_SIGNING, "integration allowlist drift")
     require(policy["legacy"] == {"mode":"historical-until-control-cutover",
                                 "files":[".github/pr-automation.json", ".github/pr-recipe.json",
                                          ".github/pr-automation.lock.json", ".github/pr-verification.json"],
@@ -142,6 +144,14 @@ def check_docs(root: Path) -> None:
 
 
 class CanaryContract(unittest.TestCase):
+    def test_protected_native_signing(self):
+        fixture = runpy.run_path(str(ROOT / "tests/test_protected_native_signing.py"))
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(fixture["ProtectedNativeSigning"])
+        result = unittest.TestResult()
+        suite.run(result)
+        self.assertGreater(result.testsRun, 0)
+        self.assertEqual(result.errors + result.failures + result.skipped, [])
+
     def test_policy_identity_and_regular_inputs(self):
         check_policy(ROOT)
 
