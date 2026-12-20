@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import runpy
 import stat
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SHARDS = {'contract': ['tests/test_canary_contract.py'], 'ci-negative': ['tests/test_ci.py'], 'local-review': ['tests/test_local_review.py', 'tests/test_create_review_pr.py'], 'app-gate': ['tests/test_reviewer_app.py', 'tests/test_portable_review.py']}
@@ -15,7 +17,9 @@ PR_ENV = {"CI_HEAD_SHA": "${{ github.event.pull_request.head.sha }}",
 CODE = {"scripts/verify.py", "tests/test_canary_contract.py", "tests/test_ci.py"}
 OPTIONAL_CODE = {"scripts/local_review.py", "tests/test_local_review.py", "scripts/reviewer_app.py", "tests/test_reviewer_app.py", "scripts/create_review_pr.py", "tests/test_create_review_pr.py"}
 PORTABLE = ['scripts/review_contract.py', 'scripts/review_broker.py', 'scripts/review_runner.py', 'scripts/review_followups.py', 'tests/test_portable_review.py', '.github/workflows/review-followups.yml']
-OPTIONAL_CODE.update(path for path in PORTABLE if path.endswith(".py"))
+NATIVE_SIGNING = ['scripts/protected_native_signing.py', 'tests/test_protected_native_signing.py']
+NATIVE_SIGNING_CASES = 11
+OPTIONAL_CODE.update(path for path in PORTABLE + NATIVE_SIGNING if path.endswith(".py"))
 OWNER_RULES = {"/.github/** @KleinPerkins", "/.github/pr-automation.json @KleinPerkins",
                "/.github/pr-verification.json @KleinPerkins", "/_ops/** @KleinPerkins",
                "/scripts/** @KleinPerkins", "/tests/** @KleinPerkins", "/docs/** @KleinPerkins",
@@ -56,7 +60,7 @@ def check_policy(root: Path) -> None:
                                                "scripts/reviewer_app.py", "tests/test_reviewer_app.py",
                                                "docs/github-delivery.md", ".github/review-enrollments.json",
                                                "scripts/create_review_pr.py", "tests/test_create_review_pr.py",
-                                               "docs/pr-creation.md"] + PORTABLE, "integration allowlist drift")
+                                               "docs/pr-creation.md"] + PORTABLE + NATIVE_SIGNING, "integration allowlist drift")
     require(policy["legacy"] == {"mode":"historical-until-control-cutover",
                                 "files":[".github/pr-automation.json", ".github/pr-recipe.json",
                                          ".github/pr-automation.lock.json", ".github/pr-verification.json"],
@@ -142,6 +146,43 @@ def check_docs(root: Path) -> None:
 
 
 class CanaryContract(unittest.TestCase):
+    def test_protected_native_signing(self):
+        fixture = runpy.run_path(str(ROOT / "tests/test_protected_native_signing.py"))
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(fixture["ProtectedNativeSigning"])
+        discovered = suite.countTestCases()
+        self.assertEqual(discovered, NATIVE_SIGNING_CASES, "native signing fixture discovery drift")
+        result = unittest.TestResult()
+        suite.run(result)
+        self.assertEqual(result.testsRun, discovered, "native signing fixture run count differs from discovery")
+        self.assertTrue(result.wasSuccessful(), f"native signing fixtures failed: {result.errors + result.failures}; "
+                        f"unexpected successes: {result.unexpectedSuccesses}")
+        self.assertEqual(result.skipped, [], "native signing fixtures must not skip")
+        print(f"Native signing fixtures: {result.testsRun}/{discovered} ran successfully, no skips")
+
+    def test_protected_native_signing_rejects_invalid_results(self):
+        def passing(self):
+            pass
+
+        @unittest.expectedFailure
+        def unexpectedly_passing(self):
+            pass
+
+        @unittest.skip("synthetic skipped fixture")
+        def skipped(self):
+            pass
+
+        complete = {f"test_{index}": passing for index in range(NATIVE_SIGNING_CASES)}
+        for methods, reason in (
+            ({"test_only": passing}, "fixture discovery drift"),
+            (dict(complete, test_0=unexpectedly_passing), "fixtures failed"),
+            (dict(complete, test_0=skipped), "skip"),
+        ):
+            with self.subTest(reason=reason):
+                case = type("ProtectedNativeSigning", (unittest.TestCase,), methods)
+                with patch.object(runpy, "run_path", return_value={"ProtectedNativeSigning": case}):
+                    with self.assertRaisesRegex(AssertionError, reason):
+                        self.test_protected_native_signing()
+
     def test_policy_identity_and_regular_inputs(self):
         check_policy(ROOT)
 

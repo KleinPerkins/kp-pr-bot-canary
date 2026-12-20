@@ -58,7 +58,9 @@
     "scripts/review_runner.py",
     "scripts/review_followups.py",
     "tests/test_portable_review.py",
-    ".github/workflows/review-followups.yml"
+    ".github/workflows/review-followups.yml",
+    "scripts/protected_native_signing.py",
+    "tests/test_protected_native_signing.py"
   ],
   "legacy": {
     "mode": "historical-until-control-cutover",
