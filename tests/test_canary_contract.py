@@ -2,10 +2,18 @@
 """Repository safety and source-owned successor CI contract (stdlib only)."""
 from __future__ import annotations
 
+import base64
+from copy import deepcopy
+from datetime import timedelta, timezone
+from hashlib import sha256
 import json
 from pathlib import Path
 import runpy
 import stat
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -20,6 +28,12 @@ PORTABLE = ['scripts/review_contract.py', 'scripts/review_broker.py', 'scripts/r
 NATIVE_SIGNING = ['scripts/protected_native_signing.py', 'tests/test_protected_native_signing.py']
 NATIVE_SIGNING_CASES = 11
 OPTIONAL_CODE.update(path for path in PORTABLE + NATIVE_SIGNING if path.endswith(".py"))
+NATIVE_INPUTS = {
+    "scripts/native_consume_guard.py": "f1003d6f648f6c447e1dd9e7a6ace8c7a95f32c5d129f62b63d6d0705db36c66",
+    "scripts/native_observer_child.py": "841a897fd5996f63b3fff18b49fee347bb9bf1411a2d69546f8c81c3083df63d",
+    "tests/fixtures/native-consume-clock.json": "1641992878cb66563500049184fece0b95885aa52dd2d29154a21f679107c906",
+}
+CODE.update(path for path in NATIVE_INPUTS if path.endswith(".py"))
 OWNER_RULES = {"/.github/** @KleinPerkins", "/.github/pr-automation.json @KleinPerkins",
                "/.github/pr-verification.json @KleinPerkins", "/_ops/** @KleinPerkins",
                "/scripts/** @KleinPerkins", "/tests/** @KleinPerkins", "/docs/** @KleinPerkins",
@@ -60,18 +74,19 @@ def check_policy(root: Path) -> None:
                                                "scripts/reviewer_app.py", "tests/test_reviewer_app.py",
                                                "docs/github-delivery.md", ".github/review-enrollments.json",
                                                "scripts/create_review_pr.py", "tests/test_create_review_pr.py",
-                                               "docs/pr-creation.md"] + PORTABLE + NATIVE_SIGNING, "integration allowlist drift")
+                                               "docs/pr-creation.md"] + PORTABLE + NATIVE_SIGNING
+            + list(NATIVE_INPUTS), "integration allowlist drift")
     require(policy["legacy"] == {"mode":"historical-until-control-cutover",
                                 "files":[".github/pr-automation.json", ".github/pr-recipe.json",
                                          ".github/pr-automation.lock.json", ".github/pr-verification.json"],
                                 "aggregate":"pr-automation / verify",
                                 "custom":"pr-automation / job:repo.kp-pr-bot-canary.m3-verify"}, "legacy mapping drift")
     require(set(policy["coverage_mapping"]) == {"regular_inputs", "identity", "topology", "ownership",
-                                                "inertness", "operator_docs"}, "old obligations unmapped")
+                                                "inertness", "operator_docs", "native_consume_clock"}, "CI obligations unmapped")
     require(all(isinstance(v, str) and len(v) > 30 for v in policy["coverage_mapping"].values()), "empty coverage mapping")
     for name in policy["legacy"]["files"]:
         regular(root / name)
-    for name in (".github/CODEOWNERS", "README.md", "AGENTS.md", "scripts/verify.py", *CODE):
+    for name in (".github/CODEOWNERS", "README.md", "AGENTS.md", "scripts/verify.py", *CODE, *NATIVE_INPUTS):
         regular(root / name)
 
 
@@ -197,6 +212,104 @@ class CanaryContract(unittest.TestCase):
 
     def test_operator_description(self):
         check_docs(ROOT)
+
+    def test_native_consume_clock_and_post_step_child(self):
+        inputs = dict(NATIVE_INPUTS)
+        inputs["scripts/review_contract.py"] = "ccdd5b69fecf0ec200bcb85677bc5911acb0a88a159a4bc953ba59a275ba64d7"
+        pinned = {}
+        for name, expected in inputs.items():
+            path = ROOT / name
+            regular(path)
+            pinned[name] = path.read_bytes()
+            self.assertEqual(sha256(pinned[name]).hexdigest(), expected, name)
+
+        def load_pinned(name):
+            ns = {"__name__": Path(name).stem}
+            exec(compile(pinned[name], str(ROOT / name), "exec"), ns)
+            return SimpleNamespace(**ns)
+
+        guard = load_pinned("scripts/native_consume_guard.py")
+        contract = load_pinned("scripts/review_contract.py")
+        f = json.loads(pinned["tests/fixtures/native-consume-clock.json"])
+        schedule, issue, request = (f[k] for k in ("schedule", "issue", "request"))
+        prefix, rows = f["prefix"], f["rows"]
+        routes = {row["url"].removeprefix(guard.API_ROOT): row["data"] for row in prefix + rows}
+        source_bytes = base64.b64decode(prefix[0]["data"]["content"], validate=True)
+        run, attempt = (request["observer"][k] for k in ("run", "attempt"))
+        lineage = request["lineage"]
+        command = lineage["command"]
+        command_at = contract.timestamp(routes[f"/issues/comments/{command}"]["created_at"])
+        run_at = contract.timestamp(routes[f"/actions/runs/{run}/attempts/{attempt}"]["run_started_at"])
+        consume_at, stock_at = (contract.timestamp(v) for v in (lineage["accepted_at"], request["observer"]["started"]))
+        self.assertTrue(command_at < run_at < consume_at < stock_at)
+
+        def source(revision, path):
+            self.assertEqual((revision, path), (request["profile"]["base"], schedule["workflow"]["path"]))
+            return source_bytes
+
+        accepted = []
+
+        def consume(issue_id, decision):
+            self.assertEqual(issue_id, lineage["issue"])
+            accepted.append(decision)
+            return True
+
+        def authorize(clock, *, current=lambda: schedule, read=routes.__getitem__):
+            return guard.authorize_provider(contract, read, source, schedule, issue, lineage["before"],
+                                            run=run, command=command, now=clock, current_schedule=current,
+                                            consume=consume, provisional=True)
+
+        second = timedelta(seconds=1)
+        microsecond = timedelta(microseconds=1)
+        refusals = (
+            ("early", lambda: authorize(run_at - second)),
+            ("fraction before stock", lambda: authorize(stock_at - microsecond)),
+            ("fraction after stock", lambda: authorize(stock_at + microsecond)),
+            ("non-UTC clock", lambda: authorize(consume_at.astimezone(timezone(timedelta(hours=1))))),
+            ("expired", lambda: authorize(contract.timestamp(schedule["expiry"]) + second)),
+            ("assignment drift", lambda: authorize(consume_at, current=lambda: dict(schedule, scope="wrong"))),
+            ("other command", lambda: authorize(consume_at, read=lambda path: (
+                dict(routes[path], body="not the fixed command") if path == f"/issues/comments/{command}" else routes[path]))),
+        )
+        for label, action in refusals:
+            with self.subTest(guard=label):
+                with self.assertRaises(guard.Hold):
+                    action()
+                self.assertEqual(accepted, [])
+        decision = authorize(consume_at)
+        self.assertEqual(accepted, [f["expected"]["accepted"]])
+        self.assertEqual(decision["consumed_at"], lineage["accepted_at"])
+
+        def stamp(value):
+            return value.isoformat().replace("+00:00", "Z")
+
+        def wire(when):
+            selected = deepcopy(request)
+            selected["lineage"]["accepted_at"] = when
+            return contract.canonical({
+                "request": selected, "request_sha256": guard.digest(contract.canonical(selected)),
+                "profile_sha256": guard.digest(contract.canonical(selected["profile"])),
+                "responses": prefix + rows + rows,
+            })
+
+        child = ROOT / "scripts/native_observer_child.py"
+        with TemporaryDirectory(prefix="canary-native-clock-") as scratch:
+            def child_run(when):
+                return subprocess.run([sys.executable, "-I", "-S", "-B", str(child)],
+                                      input=wire(when), capture_output=True, timeout=5, check=False,
+                                      cwd=scratch, env={"HOME": scratch, "TMPDIR": scratch, "LC_ALL": "C"})
+
+            result = child_run(decision["consumed_at"])
+            payload = contract.canonical(f["expected"])
+            self.assertEqual((result.returncode, result.stderr), (0, b""))
+            self.assertEqual(result.stdout, payload + b"\ncanary-observed v1 " + guard.digest(payload).encode() + b"\n")
+            denied_child = (stamp(run_at - second), stamp(stock_at + second), stamp(stock_at - microsecond))
+            for when in denied_child:
+                with self.subTest(child=when):
+                    result = child_run(when)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (2, b"", b""))
+        print(f"Native consume clock: 1 guard-to-child pass, {len(refusals)} guard and {len(denied_child)} child refusals",
+              flush=True)
 
 
 if __name__ == "__main__":

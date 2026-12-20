@@ -1,0 +1,423 @@
+{
+  "expected": {
+    "accepted": {
+      "attempt": 1,
+      "command": 5124,
+      "consumed_at": "2026-12-16T12:01:00Z",
+      "run": 124
+    },
+    "assignment": "53d407db338880dfbb47c121ad58ec7f728adac7de48f8e1fd8205611f2108a1",
+    "before": "e801f1484b250b671d7a45a657eca1186871f7cf2ccf7b77f888305361250e3e",
+    "data": {
+      "profile_sha256": "ef9f10a519b7bfb087e881b8a164f866022be05ab804630b50f38d950e24114a",
+      "selection": {
+        "base_limit": 4,
+        "command_at": "2026-12-16T12:00:58Z",
+        "created": "2026-12-16T12:00:02Z",
+        "expected": 5,
+        "id": 10,
+        "observed": 5,
+        "result": "clean",
+        "run_conclusion": null,
+        "run_started": "2026-12-16T12:00:59Z",
+        "run_status": "in_progress",
+        "selection": "current",
+        "updated": "2026-12-16T12:01:03Z"
+      },
+      "stock_closed": "2026-12-16T12:01:03Z",
+      "stock_job": 302,
+      "stock_started": "2026-12-16T12:01:01Z"
+    },
+    "issue": "cb6f4e48d7d9120bd8f99af33deeee7e6408d866703f3a93770f323a3d09d26b",
+    "nonce": "ffffffffffffffffffffffffffffffff",
+    "observed": "2026-12-16T12:01:05Z",
+    "observer": {
+      "attempt": 1,
+      "job": 303,
+      "revision": "97a6d63594cbb1c392d1646e7049a3e4433323b9",
+      "run": 124,
+      "workflow": 190
+    },
+    "phase": "after",
+    "previous": "2d8cc6b36f49f9beea2941fd1de74ca778139b5dc728e51cca4df42f4a078e39",
+    "reservation": "6c130cba02566d215e8486e7d5c844428097a33d041a070b41c13f84314fceee",
+    "schema": "canary-provisional-observation/v1"
+  },
+  "issue": {
+    "previous": "6c130cba02566d215e8486e7d5c844428097a33d041a070b41c13f84314fceee",
+    "role": "issue",
+    "schedule": "53d407db338880dfbb47c121ad58ec7f728adac7de48f8e1fd8205611f2108a1",
+    "schema": "dev-native-exact/v1",
+    "target": {
+      "base_sha": "97a6d63594cbb1c392d1646e7049a3e4433323b9",
+      "diff_sha256": "2e92ac15901a01aa9ac41fe04551230f1566ab6d7368279a9857ed62ceb3e1bc",
+      "head_sha": "76f8264f5e1c6f309c9c809e0b8b1db70df161bd",
+      "merge_base_sha": "97a6d63594cbb1c392d1646e7049a3e4433323b9",
+      "policy_sha256": "d896c5dc48898134187f7bf9b0c81722708dc0791e5c67c1d92f0c46bf11f2a6",
+      "pr": 4,
+      "pr_node_id": "PR_fixture",
+      "repository": "KleinPerkins/kp-pr-bot-canary",
+      "repository_id": 1297059298
+    },
+    "value": {
+      "issued_at": "2026-12-16T12:00:50Z",
+      "pre_issue_receipt_sha256": "e801f1484b250b671d7a45a657eca1186871f7cf2ccf7b77f888305361250e3e"
+    }
+  },
+  "prefix": [
+    {
+      "data": {
+        "content": "ewogICJuYW1lIjogIkNhbmFyeSBzdG9jayBvYnNlcnZlciAoZGlzYWJsZWQgcmV2aWV3IHNvdXJjZSkiLAogICJwZXJtaXNzaW9ucyI6IHt9LAogICJjb25jdXJyZW5jeSI6IHsKICAgICJncm91cCI6ICJjYW5hcnktbmF0aXZlLXJldmlldy0ke3sgZ2l0aHViLnJlcG9zaXRvcnlfaWQgfX0tcHItJHt7IGdpdGh1Yi5ldmVudC5pc3N1ZS5udW1iZXIgfX0iLAogICAgImNhbmNlbC1pbi1wcm9ncmVzcyI6IGZhbHNlCiAgfSwKICAiam9icyI6IHsKICAgICJndWFyZCI6IHsKICAgICAgIm5hbWUiOiAiQ2FuYXJ5IG9yaWdpbmFsIGRpc3BhdGNoIGd1YXJkIiwKICAgICAgImlmIjogIiR7eyBmYWxzZSB9fSIsCiAgICAgICJydW5zLW9uIjogInVidW50dS0yNC4wNCIsCiAgICAgICJzdGVwcyI6IFsKICAgICAgICB7CiAgICAgICAgICAibmFtZSI6ICJDbG9zZWQgZ3VhcmQgZW50cnkiLAogICAgICAgICAgInJ1biI6ICJweXRob24zIC1JIC1TIC1CIHNjcmlwdHMvbmF0aXZlX29ic2VydmVyX2Rpc2FibGVkLnB5IGd1YXJkIgogICAgICAgIH0KICAgICAgXQogICAgfSwKICAgICJzdG9jayI6IHsKICAgICAgIm5hbWUiOiAiRmFjdG9yeSBwdWJsaXNoIiwKICAgICAgIm5lZWRzIjogImd1YXJkIiwKICAgICAgImlmIjogIiR7eyBmYWxzZSB9fSIsCiAgICAgICJydW5zLW9uIjogInVidW50dS0yNC4wNCIsCiAgICAgICJzdGVwcyI6IFsKICAgICAgICB7CiAgICAgICAgICAibmFtZSI6ICJQdWJsaXNoIGZyb20gdGhlIGV4YWN0IHN0b2NrIGFjdGlvbiIsCiAgICAgICAgICAicnVuIjogInB5dGhvbjMgLUkgLVMgLUIgc2NyaXB0cy9uYXRpdmVfb2JzZXJ2ZXJfZGlzYWJsZWQucHkgc3RvY2siCiAgICAgICAgfQogICAgICBdCiAgICB9LAogICAgInN1cGVydmlzb3IiOiB7CiAgICAgICJuYW1lIjogIkNhbmFyeSBwb3N0LXN0ZXAgc3VwZXJ2aXNvciIsCiAgICAgICJuZWVkcyI6IFsKICAgICAgICAiZ3VhcmQiLAogICAgICAgICJzdG9jayIKICAgICAgXSwKICAgICAgImlmIjogIiR7eyBmYWxzZSB9fSIsCiAgICAgICJydW5zLW9uIjogInVidW50dS0yNC4wNCIsCiAgICAgICJzdGVwcyI6IFsKICAgICAgICB7CiAgICAgICAgICAibmFtZSI6ICJDbG9zZWQgcG9zdC1zdGVwIHN1cGVydmlzb3IgZW50cnkiLAogICAgICAgICAgInJ1biI6ICJweXRob24zIC1JIC1TIC1CIHNjcmlwdHMvbmF0aXZlX29ic2VydmVyX2Rpc2FibGVkLnB5IGFmdGVyLXN1cGVydmlzb3IiCiAgICAgICAgfQogICAgICBdCiAgICB9LAogICAgImNhcnJpZXIiOiB7CiAgICAgICJuYW1lIjogIkNhbmFyeSBwb3N0LXN0ZXAgb2JzZXJ2ZXIiLAogICAgICAibmVlZHMiOiAic3VwZXJ2aXNvciIsCiAgICAgICJpZiI6ICIke3sgZmFsc2UgfX0iLAogICAgICAicnVucy1vbiI6ICJ1YnVudHUtMjQuMDQiLAogICAgICAic3RlcHMiOiBbCiAgICAgICAgewogICAgICAgICAgIm5hbWUiOiAiQ2xvc2VkIHBvc3Qtc3RlcCBjYXJyaWVyIGVudHJ5IiwKICAgICAgICAgICJydW4iOiAicHl0aG9uMyAtSSAtUyAtQiBzY3JpcHRzL25hdGl2ZV9vYnNlcnZlcl9kaXNhYmxlZC5weSBhZnRlci1jYXJyaWVyIgogICAgICAgIH0KICAgICAgXQogICAgfQogIH0KfQo=",
+        "encoding": "base64",
+        "path": ".github/workflows/native-review.yml",
+        "sha": "ee61d36ff7596ad61fc82115bf56690065398db4",
+        "size": 1592,
+        "type": "file"
+      },
+      "link": "",
+      "status": 200,
+      "url": "https://api.github.com/repos/KleinPerkins/kp-pr-bot-canary/contents/.github/workflows/native-review.yml?ref=97a6d63594cbb1c392d1646e7049a3e4433323b9"
+    },
+    {
+      "data": {
+        "id": 190,
+        "path": ".github/workflows/native-review.yml"
+      },
+      "link": "",
+      "status": 200,
+      "url": "https://api.github.com/repos/KleinPerkins/kp-pr-bot-canary/actions/workflows/190"
+    }
+  ],
+  "request": {
+    "lineage": {
+      "accepted_at": "2026-12-16T12:01:00Z",
+      "assignment": "53d407db338880dfbb47c121ad58ec7f728adac7de48f8e1fd8205611f2108a1",
+      "before": "e801f1484b250b671d7a45a657eca1186871f7cf2ccf7b77f888305361250e3e",
+      "command": 5124,
+      "issue": "cb6f4e48d7d9120bd8f99af33deeee7e6408d866703f3a93770f323a3d09d26b",
+      "nonce": "ffffffffffffffffffffffffffffffff",
+      "observed": "2026-12-16T12:01:05Z",
+      "previous": "2d8cc6b36f49f9beea2941fd1de74ca778139b5dc728e51cca4df42f4a078e39",
+      "reservation": "6c130cba02566d215e8486e7d5c844428097a33d041a070b41c13f84314fceee",
+      "stock_job": 302
+    },
+    "observer": {
+      "attempt": 1,
+      "closed": "2026-12-16T12:01:03Z",
+      "job": 303,
+      "revision": "97a6d63594cbb1c392d1646e7049a3e4433323b9",
+      "run": 124,
+      "started": "2026-12-16T12:01:01Z",
+      "workflow": 190
+    },
+    "phase": "after",
+    "profile": {
+      "actor": 49759187,
+      "base": "97a6d63594cbb1c392d1646e7049a3e4433323b9",
+      "base_timer_sha": "91e0d65f692fe1f5e6457938729ba8c1cfbd4534",
+      "head": "76f8264f5e1c6f309c9c809e0b8b1db70df161bd",
+      "node": "PR_fixture",
+      "pr": 4,
+      "prior": {
+        "base": "97a6d63594cbb1c392d1646e7049a3e4433323b9",
+        "created": "2026-12-16T12:00:02Z",
+        "head": "9e65b30370632bf044ed2b49d0aef0dd21f58ffb",
+        "id": 10,
+        "inline": 11,
+        "run": 123,
+        "test_sha": "cc252b6d74e17d4d8266a839bc3e2b161794dba7",
+        "timer_sha": "ae67f1da2ee5d4ae9c35fc9486a316a3288903c5",
+        "updated": "2026-12-16T12:00:03Z"
+      },
+      "publisher": 123,
+      "repository": "KleinPerkins/kp-pr-bot-canary",
+      "repository_id": 1297059298,
+      "schema": "canary-public-timer/v1",
+      "test_sha": "cc252b6d74e17d4d8266a839bc3e2b161794dba7",
+      "timer_sha": "720a0ca657978a2c07cc26980577b8464f864b56",
+      "workflow": {
+        "blob_sha": "ee61d36ff7596ad61fc82115bf56690065398db4",
+        "content_sha256": "4b8276fa023c63b442c281d92804eb7e083e47ec3cce0a29bb22609c5d2487b1",
+        "id": 190,
+        "path": ".github/workflows/native-review.yml"
+      }
+    }
+  },
+  "rows": [
+    {
+      "data": {
+        "base": {
+          "ref": "main",
+          "repo": {
+            "id": 1297059298
+          },
+          "sha": "97a6d63594cbb1c392d1646e7049a3e4433323b9"
+        },
+        "head": {
+          "repo": {
+            "id": 1297059298
+          },
+          "sha": "76f8264f5e1c6f309c9c809e0b8b1db70df161bd"
+        },
+        "merged": false,
+        "node_id": "PR_fixture",
+        "number": 4,
+        "state": "open",
+        "user": {
+          "id": 49759187
+        }
+      },
+      "link": "",
+      "status": 200,
+      "url": "https://api.github.com/repos/KleinPerkins/kp-pr-bot-canary/pulls/4"
+    },
+    {
+      "data": {
+        "object": {
+          "sha": "97a6d63594cbb1c392d1646e7049a3e4433323b9"
+        }
+      },
+      "link": "",
+      "status": 200,
+      "url": "https://api.github.com/repos/KleinPerkins/kp-pr-bot-canary/git/ref/heads/main"
+    },
+    {
+      "data": [
+        {
+          "body": "not-for-stdout",
+          "id": 4321,
+          "user": {
+            "id": 49759187,
+            "type": "User"
+          }
+        },
+        {
+          "body": "<!-- droid-review-summary:v1 -->\n<!-- droid-review-state:v1 {\"base\":\"97a6d63594cbb1c392d1646e7049a3e4433323b9\",\"findings\":[],\"head\":\"76f8264f5e1c6f309c9c809e0b8b1db70df161bd\",\"reviewed\":[\"76f8264f5e1c6f309c9c809e0b8b1db70df161bd\"]} -->\n### \ud83d\udfe2 Looks good to merge\nNo issues found in `76f8264`. Factory evidence v1: \\{\"checks\":\\[\\{\"at\":\"head\",\"criterion\":\"Review the timeout\",\"kind\":\"context\",\"line\":2,\"path\":\"timer.py\",\"source\\_line\":\"limit = 5\",\"status\":\"inspected\"\\},\\{\"at\":\"head\",\"criterion\":\"Review the timeout\",\"kind\":\"test\",\"line\":1,\"path\":\"test\\_timer.py\",\"source\\_line\":\"assert configured\\_limit\\(\\) == 5\",\"status\":\"inspected-not-run\"\\}\\],\"limitations\":\\[\\]\\}\n<!-- droid-review-completed:v1 head=76f8264f5e1c6f309c9c809e0b8b1db70df161bd run=124 attempt=1 -->",
+          "created_at": "2026-12-16T12:00:02Z",
+          "html_url": "https://github.com/KleinPerkins/kp-pr-bot-canary/pull/4#issuecomment-10",
+          "id": 10,
+          "issue_url": "https://api.github.com/repos/KleinPerkins/kp-pr-bot-canary/issues/4",
+          "updated_at": "2026-12-16T12:01:03Z",
+          "user": {
+            "id": 123,
+            "type": "Bot"
+          }
+        }
+      ],
+      "link": "",
+      "status": 200,
+      "url": "https://api.github.com/repos/KleinPerkins/kp-pr-bot-canary/issues/4/comments?per_page=100"
+    },
+    {
+      "data": {
+        "body": "@droid review --full",
+        "created_at": "2026-12-16T12:00:58Z",
+        "id": 5124,
+        "issue_url": "https://api.github.com/repos/KleinPerkins/kp-pr-bot-canary/issues/4",
+        "updated_at": "2026-12-16T12:00:58Z",
+        "user": {
+          "id": 49759187
+        }
+      },
+      "link": "",
+      "status": 200,
+      "url": "https://api.github.com/repos/KleinPerkins/kp-pr-bot-canary/issues/comments/5124"
+    },
+    {
+      "data": {
+        "actor": {
+          "id": 49759187
+        },
+        "conclusion": null,
+        "display_title": "Native observation PR 4 comment 5124",
+        "event": "issue_comment",
+        "head_sha": "97a6d63594cbb1c392d1646e7049a3e4433323b9",
+        "id": 124,
+        "path": ".github/workflows/native-review.yml",
+        "repository": {
+          "id": 1297059298
+        },
+        "run_attempt": 1,
+        "run_started_at": "2026-12-16T12:00:59Z",
+        "status": "in_progress",
+        "updated_at": "2099-01-01T00:00:00Z",
+        "workflow_id": 190
+      },
+      "link": "",
+      "status": 200,
+      "url": "https://api.github.com/repos/KleinPerkins/kp-pr-bot-canary/actions/runs/124/attempts/1"
+    },
+    {
+      "data": {
+        "jobs": [
+          {
+            "conclusion": "success",
+            "head_sha": "97a6d63594cbb1c392d1646e7049a3e4433323b9",
+            "id": 302,
+            "name": "Factory publish",
+            "run_attempt": 1,
+            "run_id": 124,
+            "status": "completed",
+            "steps": [
+              {
+                "completed_at": "2026-12-16T12:01:03Z",
+                "conclusion": "success",
+                "name": "Publish from the exact stock action",
+                "started_at": "2026-12-16T12:01:01Z",
+                "status": "completed"
+              }
+            ]
+          }
+        ],
+        "total_count": 1
+      },
+      "link": "",
+      "status": 200,
+      "url": "https://api.github.com/repos/KleinPerkins/kp-pr-bot-canary/actions/runs/124/attempts/1/jobs?per_page=100"
+    },
+    {
+      "data": {
+        "content": "IyBUaGUgZG9jdW1lbnRlZCB0aW1lb3V0IGlzIGZpdmUgc2Vjb25kcy4KbGltaXQgPSA1Cg==",
+        "encoding": "base64",
+        "path": "timer.py",
+        "sha": "720a0ca657978a2c07cc26980577b8464f864b56",
+        "size": 52,
+        "type": "file"
+      },
+      "link": "",
+      "status": 200,
+      "url": "https://api.github.com/repos/KleinPerkins/kp-pr-bot-canary/contents/timer.py?ref=76f8264f5e1c6f309c9c809e0b8b1db70df161bd"
+    },
+    {
+      "data": {
+        "content": "YXNzZXJ0IGNvbmZpZ3VyZWRfbGltaXQoKSA9PSA1Cg==",
+        "encoding": "base64",
+        "path": "test_timer.py",
+        "sha": "cc252b6d74e17d4d8266a839bc3e2b161794dba7",
+        "size": 31,
+        "type": "file"
+      },
+      "link": "",
+      "status": 200,
+      "url": "https://api.github.com/repos/KleinPerkins/kp-pr-bot-canary/contents/test_timer.py?ref=76f8264f5e1c6f309c9c809e0b8b1db70df161bd"
+    },
+    {
+      "data": {
+        "content": "IyBUaGUgZG9jdW1lbnRlZCB0aW1lb3V0IGlzIGZpdmUgc2Vjb25kcy4KbGltaXQgPSA0Cg==",
+        "encoding": "base64",
+        "path": "timer.py",
+        "sha": "91e0d65f692fe1f5e6457938729ba8c1cfbd4534",
+        "size": 52,
+        "type": "file"
+      },
+      "link": "",
+      "status": 200,
+      "url": "https://api.github.com/repos/KleinPerkins/kp-pr-bot-canary/contents/timer.py?ref=97a6d63594cbb1c392d1646e7049a3e4433323b9"
+    },
+    {
+      "data": {
+        "content": "YXNzZXJ0IGNvbmZpZ3VyZWRfbGltaXQoKSA9PSA1Cg==",
+        "encoding": "base64",
+        "path": "test_timer.py",
+        "sha": "cc252b6d74e17d4d8266a839bc3e2b161794dba7",
+        "size": 31,
+        "type": "file"
+      },
+      "link": "",
+      "status": 200,
+      "url": "https://api.github.com/repos/KleinPerkins/kp-pr-bot-canary/contents/test_timer.py?ref=97a6d63594cbb1c392d1646e7049a3e4433323b9"
+    },
+    {
+      "data": [
+        {
+          "additions": 1,
+          "changes": 2,
+          "deletions": 1,
+          "filename": "timer.py",
+          "patch": "@@ -1,2 +1,2 @@\n # The documented timeout is five seconds.\n-limit = 4\n+limit = 5",
+          "sha": "720a0ca657978a2c07cc26980577b8464f864b56",
+          "status": "modified"
+        }
+      ],
+      "link": "",
+      "status": 200,
+      "url": "https://api.github.com/repos/KleinPerkins/kp-pr-bot-canary/pulls/4/files?per_page=100"
+    },
+    {
+      "data": [],
+      "link": "",
+      "status": 200,
+      "url": "https://api.github.com/repos/KleinPerkins/kp-pr-bot-canary/pulls/4/reviews?per_page=100"
+    },
+    {
+      "data": [],
+      "link": "",
+      "status": 200,
+      "url": "https://api.github.com/repos/KleinPerkins/kp-pr-bot-canary/pulls/4/comments?per_page=100"
+    }
+  ],
+  "schedule": {
+    "actor": 49759187,
+    "expiry": "2026-12-16T12:30:00Z",
+    "prior": {
+      "schedule": {
+        "actor": 49759187,
+        "expiry": "2026-12-16T12:30:00Z",
+        "prior": null,
+        "publisher": 123,
+        "rule": {
+          "detail_sha256": "147226b53f83199bc5d7bf6bb50b430642836c3b0f452052a06b6c28e1650ff7",
+          "id": 720,
+          "updated_at": "2026-12-16T12:00:00Z"
+        },
+        "scope": "d0ca5a4c30baa5af538050153646a235e86668f0a5ff8283da1976776dd1d771",
+        "start": "2026-12-16T12:00:01Z",
+        "target": {
+          "base_sha": "97a6d63594cbb1c392d1646e7049a3e4433323b9",
+          "diff_sha256": "c165ee69158cc075ef4eae4df6f64673f02bd64f3c4754d3d6dd335beb72a99d",
+          "head_sha": "9e65b30370632bf044ed2b49d0aef0dd21f58ffb",
+          "merge_base_sha": "97a6d63594cbb1c392d1646e7049a3e4433323b9",
+          "policy_sha256": "abd43ba293b72636a2fa9cbdbc2fcfb238fdcca1c744cf6d8731adaba1c4881c",
+          "pr": 4,
+          "pr_node_id": "PR_fixture",
+          "repository": "KleinPerkins/kp-pr-bot-canary",
+          "repository_id": 1297059298
+        },
+        "workflow": {
+          "content_sha256": "4b8276fa023c63b442c281d92804eb7e083e47ec3cce0a29bb22609c5d2487b1",
+          "id": 190,
+          "path": ".github/workflows/native-review.yml",
+          "repository": "KleinPerkins/kp-pr-bot-canary",
+          "repository_id": 1297059298
+        }
+      },
+      "terminal_sha256": "2d8cc6b36f49f9beea2941fd1de74ca778139b5dc728e51cca4df42f4a078e39"
+    },
+    "publisher": 123,
+    "rule": {
+      "detail_sha256": "147226b53f83199bc5d7bf6bb50b430642836c3b0f452052a06b6c28e1650ff7",
+      "id": 720,
+      "updated_at": "2026-12-16T12:00:00Z"
+    },
+    "scope": "72fc43d0ec931f220d3b00f125eb25f50c7f4860bc8916c9eb80109f979572ad",
+    "start": "2026-12-16T12:00:40Z",
+    "target": {
+      "base_sha": "97a6d63594cbb1c392d1646e7049a3e4433323b9",
+      "diff_sha256": "2e92ac15901a01aa9ac41fe04551230f1566ab6d7368279a9857ed62ceb3e1bc",
+      "head_sha": "76f8264f5e1c6f309c9c809e0b8b1db70df161bd",
+      "merge_base_sha": "97a6d63594cbb1c392d1646e7049a3e4433323b9",
+      "policy_sha256": "d896c5dc48898134187f7bf9b0c81722708dc0791e5c67c1d92f0c46bf11f2a6",
+      "pr": 4,
+      "pr_node_id": "PR_fixture",
+      "repository": "KleinPerkins/kp-pr-bot-canary",
+      "repository_id": 1297059298
+    },
+    "workflow": {
+      "content_sha256": "4b8276fa023c63b442c281d92804eb7e083e47ec3cce0a29bb22609c5d2487b1",
+      "id": 190,
+      "path": ".github/workflows/native-review.yml",
+      "repository": "KleinPerkins/kp-pr-bot-canary",
+      "repository_id": 1297059298
+    }
+  }
+}
