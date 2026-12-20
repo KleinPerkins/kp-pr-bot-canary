@@ -7,6 +7,7 @@ from pathlib import Path
 import runpy
 import stat
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SHARDS = {'contract': ['tests/test_canary_contract.py'], 'ci-negative': ['tests/test_ci.py'], 'local-review': ['tests/test_local_review.py', 'tests/test_create_review_pr.py'], 'app-gate': ['tests/test_reviewer_app.py', 'tests/test_portable_review.py']}
@@ -17,6 +18,7 @@ CODE = {"scripts/verify.py", "tests/test_canary_contract.py", "tests/test_ci.py"
 OPTIONAL_CODE = {"scripts/local_review.py", "tests/test_local_review.py", "scripts/reviewer_app.py", "tests/test_reviewer_app.py", "scripts/create_review_pr.py", "tests/test_create_review_pr.py"}
 PORTABLE = ['scripts/review_contract.py', 'scripts/review_broker.py', 'scripts/review_runner.py', 'scripts/review_followups.py', 'tests/test_portable_review.py', '.github/workflows/review-followups.yml']
 NATIVE_SIGNING = ['scripts/protected_native_signing.py', 'tests/test_protected_native_signing.py']
+NATIVE_SIGNING_CASES = 11
 OPTIONAL_CODE.update(path for path in PORTABLE + NATIVE_SIGNING if path.endswith(".py"))
 OWNER_RULES = {"/.github/** @KleinPerkins", "/.github/pr-automation.json @KleinPerkins",
                "/.github/pr-verification.json @KleinPerkins", "/_ops/** @KleinPerkins",
@@ -147,10 +149,39 @@ class CanaryContract(unittest.TestCase):
     def test_protected_native_signing(self):
         fixture = runpy.run_path(str(ROOT / "tests/test_protected_native_signing.py"))
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(fixture["ProtectedNativeSigning"])
+        discovered = suite.countTestCases()
+        self.assertEqual(discovered, NATIVE_SIGNING_CASES, "native signing fixture discovery drift")
         result = unittest.TestResult()
         suite.run(result)
-        self.assertGreater(result.testsRun, 0)
-        self.assertEqual(result.errors + result.failures + result.skipped, [])
+        self.assertEqual(result.testsRun, discovered, "native signing fixture run count differs from discovery")
+        self.assertTrue(result.wasSuccessful(), f"native signing fixtures failed: {result.errors + result.failures}; "
+                        f"unexpected successes: {result.unexpectedSuccesses}")
+        self.assertEqual(result.skipped, [], "native signing fixtures must not skip")
+        print(f"Native signing fixtures: {result.testsRun}/{discovered} ran successfully, no skips")
+
+    def test_protected_native_signing_rejects_invalid_results(self):
+        def passing(self):
+            pass
+
+        @unittest.expectedFailure
+        def unexpectedly_passing(self):
+            pass
+
+        @unittest.skip("synthetic skipped fixture")
+        def skipped(self):
+            pass
+
+        complete = {f"test_{index}": passing for index in range(NATIVE_SIGNING_CASES)}
+        for methods, reason in (
+            ({"test_only": passing}, "fixture discovery drift"),
+            (dict(complete, test_0=unexpectedly_passing), "fixtures failed"),
+            (dict(complete, test_0=skipped), "skip"),
+        ):
+            with self.subTest(reason=reason):
+                case = type("ProtectedNativeSigning", (unittest.TestCase,), methods)
+                with patch.object(runpy, "run_path", return_value={"ProtectedNativeSigning": case}):
+                    with self.assertRaisesRegex(AssertionError, reason):
+                        self.test_protected_native_signing()
 
     def test_policy_identity_and_regular_inputs(self):
         check_policy(ROOT)
