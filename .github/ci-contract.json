@@ -60,7 +60,10 @@
     "tests/test_portable_review.py",
     ".github/workflows/review-followups.yml",
     "scripts/protected_native_signing.py",
-    "tests/test_protected_native_signing.py"
+    "tests/test_protected_native_signing.py",
+    "scripts/native_consume_guard.py",
+    "scripts/native_observer_child.py",
+    "tests/fixtures/native-consume-clock.json"
   ],
   "legacy": {
     "mode": "historical-until-control-cutover",
@@ -79,6 +82,7 @@
     "topology": "contract + ci-negative: closed nonempty shards and exact-run fail-closed ci-required aggregate",
     "ownership": "contract: protected source and policy CODEOWNERS rules",
     "inertness": "contract + ci-negative: narrow code allowlist and executable/symlink rejection",
-    "operator_docs": "contract: successor design, historical controls and qualification boundaries"
+    "operator_docs": "contract: successor design, historical controls and qualification boundaries",
+    "native_consume_clock": "contract: exact provisional consume clock and token-free post-step child replay"
   }
 }
