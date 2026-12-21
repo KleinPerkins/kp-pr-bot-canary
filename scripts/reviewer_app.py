@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.parse
@@ -319,7 +320,7 @@ def bounded_merge_base(command, base, head):
             return merge_base
     raise Rejected('common ancestry exceeds bounded review route')
 
-def git_tuple(head, base, token):
+def git_tuple(head, base, token, *, inspect=None):
     for sha in (head, base):
         require(re.fullmatch('[0-9a-f]{40}', sha) is not None, 'invalid Git object')
     with tempfile.TemporaryDirectory(prefix='g1-objects-') as temporary:
@@ -347,6 +348,8 @@ def git_tuple(head, base, token):
                 return data
         command('init', '--bare', '.')
         merge_base = bounded_merge_base(command, base, head)
+        if inspect is not None:
+            return inspect(command,merge_base)
         patch = command('-c', 'color.ui=false', 'diff', '--no-ext-diff', '--no-textconv', '--binary', base+'...'+head, '--')
         return merge_base, digest(patch)
 
@@ -371,7 +374,7 @@ def validate_ci_log(log, pr, merge_sha, run):
     require(receipts[0] == {'schema': 'canary-ci-aggregate/v1', 'identity': expected, 'result': 'success'},
             'tested CI revision/base/head/run drift')
 
-def validate_ci(api, prefix, pr, merge_sha):
+def validate_ci(api, prefix, pr, merge_sha, *, ready_after=None):
     workflow = api.request(prefix + '/actions/workflows/ci.yml')
     require(workflow['path'] == '.github/workflows/ci.yml' and workflow['state'] == 'active', 'CI workflow identity')
     runs = api.pages(prefix + '/actions/workflows/' + str(workflow['id']) + '/runs?event=pull_request&head_sha=' + pr['head']['sha'], 'workflow_runs')
@@ -384,6 +387,8 @@ def validate_ci(api, prefix, pr, merge_sha):
     bindings = [p for p in run['pull_requests'] if p['number'] == pr['number']]
     require(len(bindings) == 1 and bindings[0]['head']['sha'] == pr['head']['sha']
             and bindings[0]['base']['sha'] == pr['base']['sha'], 'CI base/head drift')
+    if ready_after is not None:
+        require(timestamp(run['created_at']) > ready_after, 'native CI did not start after readiness')
     validate_ci_jobs(api, prefix, pr, merge_sha, run)
     return run['id'], run['run_attempt']
 
@@ -403,6 +408,82 @@ def validate_ci_jobs(api, prefix, pr, merge_sha, run):
         if name == 'ci-required':
             validate_ci_log(api.job_log(job['id']), pr, merge_sha, run)
 
+def native_assignment(policy, number):
+    value = policy.get('native_exact_assignment')
+    if value is None:
+        return False
+    require(type(value) is dict and type(value.get('pr')) is int and 0 < value['pr'] < 10**9
+            and value.get('repository_id') == REPOSITORY_ID
+            and value.get('state') in ('held','assigned'),'invalid native assignment enrollment')
+    return value['pr'] == number
+
+
+def protected_native_gate(api, number, policy_hash, trusted, now, *, ready):
+    require(api.writable is False,'native evidence requires a read-only client')
+    sys.path.insert(0,str(ROOT / 'scripts'))
+    try:
+        from native_actions import Read
+        from native_exact import scope_evidence
+        from native_settlement import _protected_checkout, bind_v3_draft
+        _,_,checkout,_,blob = _protected_checkout(trusted)
+        checkout()
+        raw = blob('.github/review-enrollments.json')
+        require(digest(raw) == policy_hash,'native enrollment bytes drifted')
+        policy = contract.parse(raw)
+        require(native_assignment(policy,number) and policy['native_exact_assignment']['state'] == 'assigned',
+                'native assignment is held or absent')
+        read = Read(contract,api.token)
+        def git_scope(head,base,paths,prior):
+            def inspect(command,merge):
+                if prior is not None:
+                    bounded_merge_base(command,base,prior['schedule']['target']['head_sha'])
+                scope_evidence(command,merge,head,paths,prior)
+                return merge,digest(command('-c','color.ui=false','diff','--no-ext-diff','--no-textconv',
+                                            '--binary',base+'...'+head,'--'))
+            return git_tuple(head,base,api.token,inspect=inspect)
+        def scope_git(target,replay):
+            return git_tuple(target['head_sha'],target['base_sha'],api.token,
+                             inspect=lambda command,_:replay(command))
+        def resolutions(schedule,git,inputs,history,tip):
+            if schedule['prior'] is None:
+                return ()
+            path = '.github/native-exact-resolutions.json'
+            data = blob(path)
+            value = contract.parse(data)
+            require(digest(data) == policy.get('native_exact_resolutions_sha256')
+                    and contract.canonical(value) == data and type(value) is dict
+                    and set(value) == {'head','prior','resolutions'}
+                    and value['head'] == schedule['target']['head_sha']
+                    and value['prior'] == schedule['prior']['terminal_sha256']
+                    and type(value['resolutions']) is list and len(value['resolutions']) <= 8,
+                    'no protected resolution for the designated prior result')
+            return value['resolutions']
+        native = bind_v3_draft(contract,trusted,policy_hash,number,OWNER_ID,now,read=read,
+                               git_scope=git_scope,scope_git=scope_git,resolutions=resolutions,ready=ready)
+        require(not contract.signed_records(read,number),'native assignment has ordinary signed history')
+        target = native.schedule()['target']
+        receipt,seal = native.terminal(target)
+        require(receipt['route'] == 'factory-native-protected' and receipt['capture_sha256'] == seal,
+                'native terminal lacks protected association')
+        contract.validate_record(receipt,target,now(),passing=True)
+        record,_,confirmed = native.linked(native.schedule())
+        require(confirmed == seal and native.schedule()['target'] == target
+                and not contract.signed_records(read,number),'native target or history drifted')
+        return target,receipt,record['value']['settled_at']
+    finally:
+        sys.path.pop(0)
+
+
+def native_ready_time(api, prefix, pr, settled_at):
+    events = api.pages(prefix + f"/issues/{pr['number']}/timeline")
+    changes = [event for event in events if event.get('event') in ('ready_for_review','convert_to_draft')]
+    require(changes and changes[-1]['event'] == 'ready_for_review'
+            and changes[-1].get('actor',{}).get('id') == OWNER_ID,'no exact owner readiness event')
+    ready = timestamp(changes[-1]['created_at'])
+    require(ready > timestamp(settled_at),'readiness preceded exact terminal settlement')
+    return ready
+
+
 def snapshot(api, number, policy, policy_hash, now):
     prefix = '/repos/' + REPOSITORY
     repo = repository_snapshot(api)
@@ -421,6 +502,18 @@ def snapshot(api, number, policy, policy_hash, now):
     merge_sha = api.request(prefix + f'/git/ref/pull/{number}/merge')['object']['sha']
     merge = api.request(prefix + '/git/commits/' + merge_sha)
     require([p['sha'] for p in merge['parents']] == [base, pr['head']['sha']], 'synthetic merge tuple drift')
+    if native_assignment(policy,number):
+        current,receipt,settled = protected_native_gate(api,number,policy_hash,base,
+                         lambda:dt.datetime.now(dt.timezone.utc),ready=True)
+        require(current['head_sha'] == pr['head']['sha'] and current['pr_node_id'] == pr['node_id'],
+                'native admission and CI target differ')
+        ready = native_ready_time(api,prefix,pr,settled)
+        ci = validate_ci(api,prefix,pr,merge_sha,ready_after=ready)
+        return {'tuple':current,'receipt':receipt,'ci':ci,'merge_sha':merge_sha,'node_id':pr['node_id'],
+                'native_review':True,
+                'bypass_visibility':{str(r['id']):('visible' if 'bypass_actors' in r else 'redacted-or-unavailable')
+                                     for r in rulesets},
+                'controls_sha256':digest(canonical([repo,rules,rulesets]))}
     merge_base, diff_hash = git_tuple(pr['head']['sha'], base, api.token)
     current = {'repository': REPOSITORY, 'repository_id': REPOSITORY_ID, 'head_sha': pr['head']['sha'],
                'base_sha': base, 'merge_base_sha': merge_base, 'diff_sha256': diff_hash, 'policy_sha256': policy_hash}
@@ -441,6 +534,35 @@ def snapshot(api, number, policy, policy_hash, now):
     ci = validate_ci(api, prefix, pr, merge_sha)
     return {'tuple': current, 'origin': origin, 'receipt': receipt, 'ci': ci, 'merge_sha': merge_sha,
             'node_id': pr['node_id'], **({'signed_review': True} if keys else {}), 'bypass_visibility': {str(r['id']): ('visible' if 'bypass_actors' in r else 'redacted-or-unavailable') for r in rulesets}, 'controls_sha256': digest(canonical([{k: repo[k] for k in ('id', 'default_branch', 'private', 'allow_squash_merge', 'allow_merge_commit', 'allow_rebase_merge', 'allow_auto_merge')}, rules, rulesets]))}
+
+def native_draft_settlement(api, number, policy_hash, trusted, now, *,
+                            receipts=None, current_view=None, reconstruct=None,
+                            git_scope=None, scope_git=None, resolutions=None):
+    """Internal read-only entry. The ordinary ready-only CLI does not call it."""
+    require(api.writable is False and receipts is not None
+            and all(callable(reader) for reader in (reconstruct,git_scope,scope_git,resolutions)),
+            'draft settlement requires explicit read-only V3 bindings')
+    import native_settlement
+    require(Path(native_settlement.__file__).resolve() == ROOT / 'scripts/native_settlement.py',
+            'native draft settlement is outside the trusted checkout')
+
+    def read(path):
+        return api.request('/repos/' + REPOSITORY + path)
+
+    native = native_settlement.bind_v3_draft(
+        contract,trusted,policy_hash,number,OWNER_ID,now,read=read,git_scope=git_scope,
+        scope_git=scope_git,resolutions=resolutions,receipts=receipts,current_view=current_view,
+        reconstruct=reconstruct)
+    require(not contract.signed_records(read,number),'native draft has ordinary review history')
+    target = native.schedule()['target']
+    receipt,seal = native.terminal(target)
+    require(receipt['route'] == 'factory-native-protected' and receipt['capture_sha256'] == seal,
+            'native draft terminal has no protected association')
+    contract.validate_record(receipt,target,now(),passing=True)
+    require(not contract.signed_records(read,number),'native draft has ordinary review history')
+    require(native.schedule()['target'] == target,'native draft target drifted after settlement')
+    return dict(status='settled-native-draft-read-only',tuple=target,terminal_sha256=seal,mutated=False)
+
 
 def controls_snapshot(api, *, require_legacy=False, require_successor_only=False):
     prefix = '/repos/' + REPOSITORY
@@ -581,7 +703,10 @@ def deliver_portable(read_api, write_api, number, policy, policy_hash, now, app_
     canary_require_unarmed(read_api.request('/repos/' + REPOSITORY + f'/pulls/{number}'))
     portable = policy.get('portable_review') == 'v2'
     approval_prefix = contract.SIGNED_APPROVAL if first.get('signed_review') else contract.APPROVAL
-    review_body = (approval_prefix + contract.digest(contract.canonical(first['receipt'])) if portable
+    if first.get('native_review'):
+        approval_prefix = 'G1 native exact review: '
+    review_body = (approval_prefix + (first['receipt']['capture_sha256'] if first.get('native_review') else
+                                     contract.digest(contract.canonical(first['receipt']))) if portable
                    else 'G1: completed enrolled local review and current CI/control gates verified. Q16 operational trust applies.')
     prior = existing_approval(read_api, number, head, review_body) if portable else existing_approval(read_api, number, head)
     if prior is None:
@@ -655,6 +780,8 @@ def deliver_portable(read_api, write_api, number, policy, policy_hash, now, app_
 
 
 def deliver(read_api, write_api, number, policy, policy_hash, now, app_slug, installation_id):
+    require(not native_assignment(policy,number) or policy.get('portable_review') == 'v2',
+            'native assignment cannot use legacy delivery')
     if policy.get('portable_review') == 'v2':
         return deliver_portable(read_api, write_api, number, policy, policy_hash, now, app_slug, installation_id)
     require(policy.get('enabled') is True, 'App writes disabled by trusted enrollment policy')
@@ -708,6 +835,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--write', action='store_true')
     mode.add_argument('--qualify-app', action='store_true')
+    mode.add_argument('--native-draft', action='store_true')
     parser.add_argument('--qualification-stage', choices=('bootstrap', 'current'))
     args = parser.parse_args()
     require(args.qualify_app or args.qualification_stage is None, 'stage requires read-only App qualification')
@@ -727,6 +855,13 @@ def main():
         require(os.environ.get('REVIEWER_APP_ENABLED') != 'true', 'qualification requires writer flag OFF')
         result = qualify_app(read, API(os.environ.get('APP_TOKEN')), trusted, os.environ.get('APP_SLUG'),
                              os.environ.get('APP_INSTALLATION_ID'), stage=args.qualification_stage or 'bootstrap')
+    elif args.native_draft:
+        require(os.environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch'
+                and os.environ.get('GITHUB_REF') == 'refs/heads/main','native draft needs protected read-only dispatch')
+        target,receipt,_ = protected_native_gate(read,args.pr,digest(policy_bytes),trusted,
+                                                lambda:dt.datetime.now(dt.timezone.utc),ready=False)
+        result = {'status':'settled-native-draft-read-only','tuple':target,
+                  'terminal_sha256':receipt['capture_sha256'],'mutated':False}
     elif args.write:
         require(os.environ.get('REVIEWER_APP_ENABLED') == 'true', 'App write flag disabled')
         result = deliver(read, API(os.environ.get('APP_TOKEN'), writable=True), args.pr, policy, digest(policy_bytes), now, os.environ.get('APP_SLUG'), os.environ.get('APP_INSTALLATION_ID'))

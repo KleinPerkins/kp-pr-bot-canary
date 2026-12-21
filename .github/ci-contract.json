@@ -63,7 +63,25 @@
     "tests/test_protected_native_signing.py",
     "scripts/native_consume_guard.py",
     "scripts/native_observer_child.py",
-    "tests/fixtures/native-consume-clock.json"
+    "tests/fixtures/native-consume-clock.json",
+    ".github/native-review.md",
+    "scripts/native_review_readback.py",
+    "scripts/native_review_publication.py",
+    "scripts/native_review_scope.py",
+    "scripts/native_review_material.py",
+    "scripts/native_review_diff.py",
+    "scripts/review_evidence.py",
+    "scripts/native_settlement.py",
+    "scripts/native_exact.py",
+    "scripts/native_capture.py",
+    "scripts/native_notice.py",
+    "scripts/native_profile.py",
+    "scripts/native_actions.py",
+    "scripts/native_supervisor.py",
+    "scripts/native_producer.py",
+    "scripts/native_holder.py",
+    ".github/workflows/native-observer.yml",
+    ".github/workflows/native-review.yml"
   ],
   "legacy": {
     "mode": "historical-until-control-cutover",
@@ -83,6 +101,8 @@
     "ownership": "contract: protected source and policy CODEOWNERS rules",
     "inertness": "contract + ci-negative: narrow code allowlist and executable/symlink rejection",
     "operator_docs": "contract: successor design, historical controls and qualification boundaries",
-    "native_consume_clock": "contract: exact provisional consume clock and token-free post-step child replay"
+    "native_consume_clock": "contract: exact provisional consume clock and token-free post-step child replay",
+    "native_replay_source": "contract: exact sibling replay closure and retained clock with no evaluator fallback",
+    "native_actions_source": "contract: exact Actions custody, protected producer and retained publication"
   }
 }

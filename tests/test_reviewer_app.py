@@ -685,7 +685,7 @@ with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         self.assertEqual(set(dispatch['inputs']),{'mode','pr'})
         mode=dispatch['inputs']['mode'];pr=dispatch['inputs']['pr']
         self.assertEqual({k:v for k,v in mode.items() if k!='description'},
-                         {'type':'choice','options':['receipt','app','app-current'],'default':'receipt'})
+                         {'type':'choice','options':['receipt','app','app-current','native-draft'],'default':'receipt'})
         self.assertEqual({k:v for k,v in pr.items() if k!='description'},{'type':'string','required':False})
         self.assertEqual(w['permissions'],{'contents':'read','actions':'read','checks':'read','pull-requests':'read'})
         self.assertEqual(w['concurrency'],{'group':'g1-reviewer-app','cancel-in-progress':False})
@@ -696,16 +696,36 @@ with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         self.assertIs(type(job['timeout-minutes']),int)
         self.assertTrue(0<job['timeout-minutes']<=15)
         self.condition(job['if'],self.ADMIT)
-        steps=job['steps'];self.assertEqual(len(steps),7)
-        checkout,target,receipt,qual_token,qualify,app_token,write=steps
+        steps=job['steps'];self.assertEqual(len(steps),8)
+        checkout,target,receipt,draft,qual_token,qualify,app_token,write=steps
         # No extra uses/run/env/defaults/container/services are accepted. Thus no
         # local action, artifact download, candidate checkout or new shell can run.
         self.assertEqual(set(checkout),{'uses','with'})
         self.assertEqual(checkout['uses'],self.CHECKOUT)
-        self.assertEqual(checkout['with'],{'ref':'${{ github.workflow_sha }}','persist-credentials':False,
-            'sparse-checkout':'scripts/reviewer_app.py\nscripts/review_contract.py\n.github/review-enrollments.json\n','sparse-checkout-cone-mode':False})
+        self.assertEqual(checkout['with'],{'ref':'${{ github.workflow_sha }}','persist-credentials':False,'fetch-depth':64,
+            'sparse-checkout':(
+                'scripts/reviewer_app.py\n'
+                'scripts/review_contract.py\n'
+                '.github/review-enrollments.json\n'
+                'scripts/native_settlement.py\n'
+                'scripts/native_exact.py\n'
+                'scripts/native_capture.py\n'
+                'scripts/native_notice.py\n'
+                'scripts/native_profile.py\n'
+                'scripts/native_review_readback.py\n'
+                'scripts/native_review_publication.py\n'
+                'scripts/native_review_scope.py\n'
+                'scripts/native_review_material.py\n'
+                'scripts/native_review_diff.py\n'
+                'scripts/review_evidence.py\n'
+                '.github/native-exact-schedule.json\n'
+                '.github/native-exact-replay.json\n'
+                'scripts/native_actions.py\n'
+                'scripts/native_supervisor.py\n'
+                '.github/native-exact-resolutions.json\n'
+            ),'sparse-checkout-cone-mode':False})
         self.assertEqual(set(target)-{'name'},{'id','if','run'})
-        self.assertEqual(target['id'],'target');self.condition(target['if'],self.RECEIPT)
+        self.assertEqual(target['id'],'target');self.condition(target['if'],self.RECEIPT+" || inputs.mode == 'native-draft'")
         resolver=target['run'].splitlines()
         self.assertEqual(resolver[0],"python3 -I -B - <<'PY'");self.assertEqual(resolver[-1],'PY')
         self.assertNotIn('${{',target['run'])
@@ -718,6 +738,8 @@ with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             self.assertEqual(step['env'],env)
             self.assertEqual(shlex.split(step['run']),['python3','-I','-B','scripts/reviewer_app.py']+args)
         execute(receipt,self.RECEIPT,['--pr','$TARGET_PR'],dict(ci_env,**target_env))
+        execute(draft,"github.event_name == 'workflow_dispatch' && inputs.mode == 'native-draft'",
+                ['--pr','$TARGET_PR','--native-draft'],dict(ci_env,**target_env))
         def mint(step,identity,guard,permission):
             self.assertEqual(set(step)-{'name'},{'if','id','uses','with'})
             self.assertEqual(step['id'],identity);self.condition(step['if'],guard)
@@ -735,6 +757,31 @@ with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             REVIEWER_APP_QUALIFY='${{ vars.REVIEWER_APP_QUALIFY }}',
             QUALIFICATION_STAGE="${{ inputs.mode == 'app-current' && 'current' || 'bootstrap' }}"))
         execute(write,self.WRITE,['--pr','$TARGET_PR','--write'],dict(ci_env,**app_env('app'),**flags,**target_env))
+    def test_native_draft_cli_is_separate_from_ready_and_writes(self):
+        from types import SimpleNamespace
+        base = "a"*40
+        api = SimpleNamespace(request=lambda _:{"object":{"sha":base}},writable=False)
+        env = dict(GITHUB_REPOSITORY=gate.REPOSITORY,TRUSTED_WORKFLOW_SHA=base,
+                   GITHUB_EVENT_NAME="workflow_dispatch",GITHUB_REF="refs/heads/main",CI_READ_TOKEN="inert")
+        with patch.dict(gate.os.environ,env,clear=True),patch("sys.argv",["reviewer_app.py","--pr","4","--native-draft"]), \
+             patch.object(gate.subprocess,"check_output",return_value=base+"\n"), \
+             patch.object(gate,"API",return_value=api) as constructor, \
+             patch.object(gate,"protected_native_gate",return_value=({"pr":4},{"capture_sha256":"0"*64},None)) as reader, \
+             patch.object(gate,"deliver",side_effect=AssertionError("write")), \
+             patch.object(gate,"snapshot",side_effect=AssertionError("ready-only")),patch("builtins.print") as output:
+            gate.main()
+            constructor.assert_called_once_with("inert")
+            self.assertEqual(reader.call_args.kwargs,{"ready":False})
+            self.assertEqual(json.loads(output.call_args.args[0])["mutated"],False)
+            with patch.dict(gate.os.environ,GITHUB_EVENT_NAME="issue_comment"), self.assertRaisesRegex(
+                    gate.Rejected,"protected read-only dispatch"):
+                gate.main()
+        for state in ("assigned","held"):
+            self.assertTrue(gate.native_assignment({"native_exact_assignment":
+                {"pr":4,"state":state,"repository_id":gate.REPOSITORY_ID}},4))
+            self.assertFalse(gate.native_assignment({"native_exact_assignment":
+                {"pr":4,"state":state,"repository_id":gate.REPOSITORY_ID}},5))
+
     def test_trusted_workflow_security_contract(self):
         self.contract(self.load())
     def test_invalid_scalar_and_duplicate_key_cannot_replace_workflow(self):
@@ -767,20 +814,20 @@ with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             ('event interpolation',1,lambda s:s.update(run=s['run'].replace("event = json.load", "event = ${{ github.event.comment.body }}; json.load"))),
             ('resolver code injection',1,lambda s:s.update(run=s['run'].replace('import json, os','import json, os\nos.system("echo injected")'))),
             ('receipt writer',2,lambda s:s.update(run=s['run']+' --write')),
-            ('qualification writer on',3,lambda s:s.update({'if':self.QUALIFY})),
-            ('qualification write permission',3,lambda s:s['with'].update({'permission-contents':'write'})),
-            ('wrong App issuer',3,lambda s:s['with'].update({'app-id':'999'})),
-            ('broad token scope',5,lambda s:s['with'].pop('repositories')),
-            ('foreign scope',5,lambda s:s['with'].update(repositories='other')),
-            ('skip revocation',5,lambda s:s['with'].update({'skip-token-revoke':True})),
-            ('unpinned mint',5,lambda s:s.update(uses='actions/create-github-app-token@v2')),
-            ('write dispatch',5,lambda s:s.update({'if':"vars.REVIEWER_APP_ENABLED == 'true'"})),
-            ('qualifier wrong token',4,lambda s:s['env'].update(APP_TOKEN='${{ steps.app.outputs.token }}')),
-            ('qualification mutates',4,lambda s:s.update(run=s['run']+' --write')),
-            ('helper wrong source',6,lambda s:s['env'].update(TRUSTED_WORKFLOW_SHA='${{ github.sha }}')),
-            ('helper bypass writer switch',6,lambda s:s.update({'if':"github.event_name != 'workflow_dispatch'"})),
-            ('candidate execution',6,lambda s:s.update(run='python3 candidate.py')),
-            ('artifact execution',6,lambda s:s.update(run=s['run']+'; bash downloaded-artifact.sh')),
+            ('qualification writer on',4,lambda s:s.update({'if':self.QUALIFY})),
+            ('qualification write permission',4,lambda s:s['with'].update({'permission-contents':'write'})),
+            ('wrong App issuer',4,lambda s:s['with'].update({'app-id':'999'})),
+            ('broad token scope',6,lambda s:s['with'].pop('repositories')),
+            ('foreign scope',6,lambda s:s['with'].update(repositories='other')),
+            ('skip revocation',6,lambda s:s['with'].update({'skip-token-revoke':True})),
+            ('unpinned mint',6,lambda s:s.update(uses='actions/create-github-app-token@v2')),
+            ('write dispatch',6,lambda s:s.update({'if':"vars.REVIEWER_APP_ENABLED == 'true'"})),
+            ('qualifier wrong token',5,lambda s:s['env'].update(APP_TOKEN='${{ steps.app.outputs.token }}')),
+            ('qualification mutates',5,lambda s:s.update(run=s['run']+' --write')),
+            ('helper wrong source',7,lambda s:s['env'].update(TRUSTED_WORKFLOW_SHA='${{ github.sha }}')),
+            ('helper bypass writer switch',7,lambda s:s.update({'if':"github.event_name != 'workflow_dispatch'"})),
+            ('candidate execution',7,lambda s:s.update(run='python3 candidate.py')),
+            ('artifact execution',7,lambda s:s.update(run=s['run']+'; bash downloaded-artifact.sh')),
         ]
         for label,index,mutate in step_cases:
             cases.append((label,lambda w,index=index,mutate=mutate:mutate(w['jobs']['admit']['steps'][index])))
