@@ -9,6 +9,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import stat
 import subprocess
@@ -31,24 +32,27 @@ NATIVE_SIGNING_CASES = 11
 OPTIONAL_CODE.update(path for path in PORTABLE + NATIVE_SIGNING if path.endswith(".py"))
 NATIVE_INPUTS = {
     "scripts/native_consume_guard.py": "f1003d6f648f6c447e1dd9e7a6ace8c7a95f32c5d129f62b63d6d0705db36c66",
-    "scripts/native_observer_child.py": "841a897fd5996f63b3fff18b49fee347bb9bf1411a2d69546f8c81c3083df63d",
-    "tests/fixtures/native-consume-clock.json": "1641992878cb66563500049184fece0b95885aa52dd2d29154a21f679107c906",
+    "scripts/native_observer_child.py": "03bec1e7fb055776cd7b891340ec29d4c32effab8c7e1c3f18cc9a1b0896335a",
+    "tests/fixtures/native-consume-clock.json": "804f388dfc5510dccdbd51316eaedb3e9bd85ef47181a4599cc7691311280029",
 }
 CODE.update(path for path in NATIVE_INPUTS if path.endswith(".py"))
 EVALUATOR = dict(readback="native_review_readback", publication="native_review_publication",
                  scope="native_review_scope", material="native_review_material",
                  diff="native_review_diff", evidence="review_evidence")
-CONSUMER = (".github/native-review.md", *(f"scripts/{module}.py" for module in EVALUATOR.values()),
+GUIDELINES = ".factory/skills/review-guidelines/SKILL.md"
+CONSUMER = (".github/native-review.md", GUIDELINES, *(f"scripts/{module}.py" for module in EVALUATOR.values()),
             "scripts/native_settlement.py", "scripts/native_exact.py", "scripts/native_capture.py",
             "scripts/native_notice.py", "scripts/native_profile.py")
 CODE.update(path for path in CONSUMER if path.endswith(".py"))
-NATIVE_ACTIONS = ("scripts/native_actions.py", "scripts/native_supervisor.py", "scripts/native_producer.py", "scripts/native_holder.py",
+NATIVE_ACTIONS = ("scripts/native_actions.py", "scripts/native_supervisor.py", "scripts/native_producer.py",
+                  "scripts/native_stock_results.py", "scripts/native_holder.py",
                   ".github/workflows/native-observer.yml", ".github/workflows/native-review.yml")
 CODE.update(path for path in NATIVE_ACTIONS if path.endswith(".py"))
 OWNER_RULES = {"/.github/** @KleinPerkins", "/.github/pr-automation.json @KleinPerkins",
                "/.github/pr-verification.json @KleinPerkins", "/_ops/** @KleinPerkins",
                "/scripts/** @KleinPerkins", "/tests/** @KleinPerkins", "/docs/** @KleinPerkins",
-               "/AGENTS.md @KleinPerkins", "/README.md @KleinPerkins", "/SECURITY.md @KleinPerkins"}
+               "/AGENTS.md @KleinPerkins", "/README.md @KleinPerkins", "/SECURITY.md @KleinPerkins",
+               f"/{GUIDELINES} @KleinPerkins"}
 
 
 def require(condition: bool, message: str) -> None:
@@ -79,7 +83,7 @@ def check_policy(root: Path) -> None:
                                     "workflow_name":"CI", "activation":"gated"}, "successor identity drift")
     require(policy["shards"] == SHARDS, "closed shard command set drift")
     require(policy["protected_paths"] == [".github", "scripts", "tests", "docs", "AGENTS.md", "README.md",
-                                           "SECURITY.md", "CODEOWNERS", "_ops"], "protected surface drift")
+                                           "SECURITY.md", "CODEOWNERS", "_ops", GUIDELINES], "protected surface drift")
     require(policy["integration_allowlist"] == ["scripts/local_review.py", "tests/test_local_review.py",
                                                "docs/local-review.md", ".github/workflows/reviewer-app.yml",
                                                "scripts/reviewer_app.py", "tests/test_reviewer_app.py",
@@ -100,6 +104,8 @@ def check_policy(root: Path) -> None:
         regular(root / name)
     for name in (".github/CODEOWNERS", "README.md", "AGENTS.md", "scripts/verify.py", *CODE, *NATIVE_INPUTS, *CONSUMER):
         regular(root / name)
+    require((root/GUIDELINES).read_bytes() == (root/".github/native-review.md").read_bytes(),
+            "stock base guideline differs from the independently pinned evaluator instructions")
 
 
 def check_workflow(workflow: dict) -> None:
@@ -260,11 +266,22 @@ class CanaryContract(unittest.TestCase):
         self.assertEqual(set(stock),{"name","needs","steps","runs-on","timeout-minutes"})
         self.assertEqual((stock["name"],stock["needs"],stock["runs-on"],stock["timeout-minutes"]),
                          ("Factory publish","guard","ubuntu-24.04",15))
-        self.assertEqual(stock["steps"],[{"name":"Publish from the exact stock action",
+        fresh = {"name":"Prepare fresh stock result paths",
+                 "run":'mkdir -m 700 -- "$RUNNER_TEMP/canary-stock-results"'}
+        post_checkout = dict(checkout)
+        post_checkout["with"] = dict(checkout["with"],path="canary-stock-observer")
+        collector = {"name":"Observe stock pass results","working-directory":"canary-stock-observer",
+                     "run":"python3 -I -B scripts/native_producer.py stock","env":{"CI_READ_TOKEN":"${{ github.token }}"}}
+        self.assertEqual(stock["steps"],[fresh,{"name":"Publish from the exact stock action",
             "uses":"Factory-AI/droid-action@035954f0d86a72304d87a75a8625aa34699e1274",
             "with":{"factory_api_key":"${{ secrets.FACTORY_API_KEY }}","automatic_review":"false",
                     "automatic_security_review":"false","ci_steward":"false","auto_fix":"false",
-                    "include_suggestions":"false","use_sticky_comment":"true","retry_mode":"off"}}])
+                    "include_suggestions":"false","use_sticky_comment":"true","retry_mode":"off",
+                    "review_candidates_path":"${{ runner.temp }}/canary-stock-results/review_candidates.json",
+                    "review_validated_path":"${{ runner.temp }}/canary-stock-results/review_validated.json",
+                    "review_badges":"text","include_agent_prompts":"false","review_category_chips":"false",
+                    "review_summary":"comment","review_summary_sections":"verdict,findings,details"}},
+                    post_checkout,collector])
 
     def test_actions_original_binding_and_public_retention(self):
         sys.path.insert(0,str(ROOT/"scripts"))
@@ -326,7 +343,9 @@ class CanaryContract(unittest.TestCase):
                      status="completed",conclusion="success",output={"annotations_count":len(notes)})
         rows.update({"/check-runs/702":check,"/check-runs/702/annotations?per_page=100":notes})
         adapter = actions.Readback(c,read,{},None,None)
-        self.assertEqual(adapter.reconstruct(schedule,after,before),inputs)
+        with patch.object(adapter,"check_retained") as verified:
+            self.assertEqual(adapter.reconstruct(schedule,after,before),inputs)
+            verified.assert_called_once_with(schedule,after,inputs,run,jobs)
         with patch.dict(check,check_suite={"id":78}),self.assertRaisesRegex(ValueError,"check identity"):
             adapter.reconstruct(schedule,after,before)
         with self.assertRaisesRegex(ValueError,"binding differs"):
@@ -339,10 +358,17 @@ class CanaryContract(unittest.TestCase):
         instance = producer.Producer.__new__(producer.Producer)
         instance.schedule = schedule
         instance.run = 41
+        instance.profile = {"scope_inputs":{k:inputs[k] for k in ("brief_text","material","requested")}}
+        instance.blob = lambda path:b"same protected instructions"
         instance.policy = {}
-        with self.assertRaisesRegex(ValueError,"stock pass-input attestation"):
+        instance.configured_scope()
+        with patch.object(instance,"blob",lambda path:path.encode()),self.assertRaisesRegex(
+                ValueError,"stock guideline or frozen configured scope"):
             instance.guard()
-        instance.policy = {"native_exact_stock_attestation":"canary-stock-inputs/v1"}
+        with patch.dict(sys.modules),patch.object(sys,"path",[str(ROOT/"scripts"),*sys.path]),self.assertRaisesRegex(
+                ValueError,"no exact protected evaluator"):
+            instance.guard()
+        instance.released_stock_evaluator = lambda:None
         instance.env = env
         instance.read = read
         instance.clock = lambda:c.timestamp("2026-12-16T12:01:14Z")
@@ -375,17 +401,6 @@ class CanaryContract(unittest.TestCase):
             with patch.dict(rows["/issues/comments/9"],updated_at="2026-12-16T12:01:11Z"):
                 with self.assertRaisesRegex(ValueError,"unexpected protected command or run"):
                     instance.guard()
-        instance.phase = "after"
-        instance.env = dict(env,CI_READ_TOKEN="inert")
-        instance.rows = jobs+[dict(ids,id=501,name="Factory publish",status="completed",conclusion="success")]
-        instance.carrier = lambda _:()
-        envelope = c.canonical({"payload":{"data":{"stock_job":501}}})
-        with patch.object(sys,"path",[str(ROOT/"scripts"),*sys.path]),patch.dict(sys.modules):
-            import reviewer_app as current_app
-            logs = SimpleNamespace(job_log=lambda job: "Stock step succeeded without an input witness.")
-            with patch.object(current_app,"API",return_value=logs),self.assertRaisesRegex(
-                    ValueError,"no unique original stock pass-input witness"):
-                instance.retain(envelope)
         cli = subprocess.run([sys.executable,"-I","-B",str(ROOT/"scripts/native_producer.py"),"guard"],
                              env={},capture_output=True,timeout=8)
         self.assertEqual((cli.returncode,cli.stdout,cli.stderr),(1,b"",b"Protected canary producer held.\n"))
@@ -407,7 +422,8 @@ class CanaryContract(unittest.TestCase):
         profile_path = ".github/native-exact-replay.json"
         workflow = load_json(ROOT / ".github/workflows/reviewer-app.yml")
         paths = workflow["jobs"]["admit"]["steps"][0]["with"]["sparse-checkout"].splitlines()
-        names += ["scripts/native_actions.py", "scripts/native_supervisor.py"]
+        names += ["scripts/native_actions.py", "scripts/native_supervisor.py", "scripts/native_stock_results.py",
+                  ".github/native-review.md", GUIDELINES]
         resolution_path = ".github/native-exact-resolutions.json"
         self.assertCountEqual(paths,names + [policy_path,schedule_path,profile_path,resolution_path])
         paths.remove(resolution_path)  # No protected resolution exists for the unassigned fixture.
@@ -417,7 +433,7 @@ class CanaryContract(unittest.TestCase):
         manifest = json.dumps({k: sha256((ROOT / ("scripts/"+v+".py")).read_bytes()).hexdigest()
                                for k,v in EVALUATOR.items()}, sort_keys=True, separators=(",", ":")).encode()
         self.assertEqual(sha256(manifest).hexdigest(),
-                         "59d963953e6c663c8da7266bb97b3a3d9796658229c5ebed94a2fd279c47914b")
+                         "e9882f8ad6b5104c955abd391843a6db8d79f3f32e5fef9bf9bda4bdcfa15740")
 
         with TemporaryDirectory(prefix="canary-v3-replay-") as scratch:
             checkout = Path(scratch).resolve()
@@ -432,6 +448,7 @@ class CanaryContract(unittest.TestCase):
             (checkout / "scripts").mkdir()
             (checkout / ".github").mkdir()
             for path in names:
+                (checkout / path).parent.mkdir(parents=True,exist_ok=True)
                 (checkout / path).write_bytes((ROOT / path).read_bytes())
             self._v3_cases(checkout, git, paths, incumbent, manifest)
 
@@ -647,6 +664,7 @@ class CanaryContract(unittest.TestCase):
             (root / ".github").mkdir()
             for path in (*CONSUMER, "scripts/reviewer_app.py", "scripts/review_contract.py",
                          "scripts/native_observer_child.py"):
+                (root / path).parent.mkdir(parents=True,exist_ok=True)
                 (root / path).write_bytes((ROOT / path).read_bytes())
             sys.path.insert(0, str(root / "scripts"))
             try:
@@ -754,6 +772,44 @@ class CanaryContract(unittest.TestCase):
               flush=True)
 
 
+TITLE = 'Reconcile the declared timeout with its assertion'
+DETAIL = 'A timer uses a changed default.'
+WHY = 'The existing expectation may no longer hold.'
+VERIFY = 'Verify the timeout contract with the timer test.'
+
+
+def fixture_publication(c, pr, head, base, run, observed, expected, summary_id, inline_id=None):
+    web = 'https://github.com/KleinPerkins/kp-pr-bot-canary'
+    state = dict(head=head,base=base,reviewed=[head],findings=[])
+    material = [dict(kind=kind,at='head',path=path,line=line,source_line=source,
+                     criterion='Review the timeout',status=status)
+                for kind,path,line,source,status in (
+                    ('context','timer.py',2,f'limit = {observed}','inspected'),
+                    ('test','test_timer.py',1,f'assert configured_limit() == {expected}','inspected-not-run'))]
+    typed = 'Factory evidence v1: '+c.canonical(dict(checks=material,limitations=[])).decode()
+    evidence = re.sub(r'([\\`*_\[\]{}()|#!>~])',r'\\\1',typed)
+    root = f'{web}/pull/{pr}'
+    result, inline = 'clean',None
+    rows = ['### 🟢 Looks good to merge',f'No issues found in `{head[:7]}`. '+evidence]
+    if observed != expected:
+        assert type(inline_id) is int and inline_id > 0
+        url = f'{root}#discussion_r{inline_id}'
+        finding = dict(id='timeout',title=TITLE,severity='P1',body=DETAIL,why=WHY,verification=VERIFY,
+                       category='correctness',state='open',path='timer.py',line=2,side='RIGHT',startLine=None,
+                       also_at=[],outside_diff=False,threadUrl=url,threadId=inline_id)
+        state['findings'] = [dict(id='timeout',sev='P1',finding=finding,state='open',thread=inline_id,
+                                  commentId=inline_id,url=url)]
+        rows = ['### 🟡 Changes recommended',evidence,'**1 open finding** · `P1: 1`',f'- [{TITLE}]({url})']
+        marker = c.canonical(dict(id='timeout',title=TITLE,sev='P1',cat='correctness',head=head)).decode()
+        inline = (f'`P1` **{TITLE}**\n\n{DETAIL}\n\n<!-- droid-finding:v1 {marker} -->\n'
+                  '<!-- factory-pr-inline-comment: run-type=droid-review -->')
+        result = 'blocked'
+    body = '\n'.join(['<!-- droid-review-summary:v1 -->',
+                      f'<!-- droid-review-state:v1 {c.canonical(state).decode()} -->',*rows,
+                      f'<!-- droid-review-completed:v1 head={head} run={run} attempt=1 -->'])
+    return body,result,inline,f'{root}#issuecomment-{summary_id}'
+
+
 class PredecessorFixture:
     def __init__(self, test, root):
         import native_exact as native
@@ -786,7 +842,7 @@ class PredecessorFixture:
                            conditions=dict(ref_name=dict(include=["refs/tags/dev-review/*/*"],exclude=[])),
                            rules=[dict(type=k) for k in ("creation","deletion","update")]),
                        "/actions/workflows/190":dict(id=190,path=self.workflow["path"])}
-        self.rules = dict(scope_sha256="1"*64,max_age_seconds=3600,required_passes=list(publication.PASSES),
+        self.rules = dict(scope_sha256="1"*64,max_age_seconds=3600,required_passes=["candidates","validator"],
                           allowed_pairs=[dict(model="independent-model",effort="medium")],
                           excluded_models=[],excluded_principals=[],model_aliases={},
                           severity_maps={"factory":{p:{meaning:p} for p,meaning in publication.PRIORITY.items()}})
@@ -899,11 +955,21 @@ class PredecessorFixture:
                        attempt_id=f"review-{run}",policy_sha256=self.hash(e.canonical(self.rules)),
                        instructions_sha256=self.hash(plan["trusted_instructions"].encode()),rubric_sha256="2"*64,
                        inventory_sha256=self.hash(e.canonical(["timer.py"])))
-        body,_,inline_body,url = self.child.publication(4,head,base,run,value,5,10,11 if not previous else None)
+        body,_,inline_body,url = fixture_publication(self.c,4,head,base,run,value,5,10,11 if not previous else None)
         bot = dict(id=123,type="Bot")
         web = f"https://github.com/{n.REPO}/pull/4"
         summary = dict(id=10,user=bot,issue_url=n.API_ROOT+"/issues/4",html_url=url,body=body,
                        created_at=previous["summary"]["created_at"] if previous else stamp(2),updated_at=stamp(3))
+        if previous:
+            state = p.marker(summary["body"].splitlines()[1],"droid-review-state:v1")
+            earlier = p.marker(previous["summary"]["body"].splitlines()[1],"droid-review-state:v1")
+            older, = deepcopy(earlier["findings"])
+            older.update(state="resolved",threadId="PRRT_fixture")
+            older["finding"].update(state="resolved",fixedIn=head,isNew=False)
+            state.update(reviewed=[previous["binding"]["head_sha"],head],findings=[older])
+            parts = summary["body"].splitlines()
+            parts[1] = "<!-- droid-review-state:v1 "+self.c.canonical(state).decode()+" -->"
+            summary["body"] = "\n".join(parts)
         reviews,inline = [],[]
         if not previous:
             reviews = [dict(id=12,user=bot,commit_id=head,state="COMMENTED",submitted_at=stamp(2),
@@ -915,7 +981,12 @@ class PredecessorFixture:
                            html_url=web+"#discussion_r11",created_at=stamp(2),updated_at=stamp(2),body=inline_body)]
         producer = dict(binding=binding,action_sha=p.ACTION_SHA,publisher_id=123,diff_sha256=plan["diff_sha256"],
                         merge_base_sha=plan["merge_base_sha"],started_at=stamp(1),completed_at=stamp(3),
-                        pass_input_sha256=dict.fromkeys(p.PASSES,p.review_input_digest(binding,plan,self.brief,selection["material"])),
+                        configured_scope_sha256=schedule["scope"],stock_job_id=run+100,
+                        pass_completion=dict(binding=binding,action_sha=p.ACTION_SHA,job_id=run+100,
+                            candidates=dict(version=1,repository=n.REPO,pr=4,head_sha=head,base_ref="main",
+                                            at=stamp(2),count=len(inline)),
+                            validator=dict(version=1,repository=n.REPO,pr=4,head_sha=head,base_ref="main",
+                                           at=stamp(3),count=len(inline),skipped=0)),
                         terminal=dict(binding=binding,completed_at=stamp(3),status="in_progress",conclusion=None),
                         threads=dict(binding=binding,reviews=[r["id"] for r in reviews],inline=[r["id"] for r in inline],prior=[]))
         if previous:
@@ -958,9 +1029,12 @@ class PredecessorFixture:
         accepted = dict(command=command,run=run,attempt=1,consumed_at=stamp(1))
         row = dict(selection="current",id=10,result="clean" if previous else "blocked",observed=value,expected=5,
                    base_limit=4,created=inputs["summary"]["created_at"],updated=stamp(3),command_at=stamp(1),
+                   summary_sha256=self.hash(inputs["summary"]["body"].encode()),
                    run_started=stamp(1),run_status="in_progress",run_conclusion=None)
         if previous is None:
-            row.update(review=12,inline=11,reviewed_at=stamp(2),inline_at=stamp(2))
+            row.update(review=12,inline=11,reviewed_at=stamp(2),inline_at=stamp(2),
+                       review_sha256=self.hash(inputs["reviews"][0]["body"].encode()),
+                       inline_sha256=self.hash(inputs["inline"][0]["body"].encode()))
         after = dict(before,schema=m.PROVISIONAL,phase="after",observer=observer,observed=stamp(5),issue=issue_id,
                      before=before_seal,accepted=accepted,
                      data=dict(profile_sha256="3"*64,stock_job=job,stock_started=stamp(1),stock_closed=stamp(3),selection=row))
@@ -1160,7 +1234,7 @@ class PredecessorFixture:
                 exact.predecessor(dict(schedule,prior=dict(prior,schedule=dict(old_schedule,prior=prior))))
         t.assertEqual(self.verified,[old_head,head])
         with patch.object(c,"decode_record",mock_decode), patch.object(self,"resolutions",[]):
-            with t.assertRaisesRegex(ValueError,"conflicting terminal settlement"):
+            with t.assertRaisesRegex(ValueError,"no authoritative common settlement"):
                 exact.terminal(schedule["target"])
             t.assertEqual(exact.linked(old_schedule)[0],old_record)
             t.assertEqual(settlement.earlier[blocked["tip"]][0],blocked["record"])

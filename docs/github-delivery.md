@@ -267,6 +267,31 @@ no PR, control, enrollment, approval or auto-merge mutation occurs. Verify clean
 before continuing. Mode `receipt` with a PR number is the separate ordinary
 CI-token-only receipt snapshot used after both routes join at step 6.
 
+### Dormant stock native evidence source
+
+The native evaluator package is copied byte-for-byte from
+[Dev release 74f2806d](https://github.com/KleinPerkins/dev/commit/74f2806d3f6bfb273e96e75488b831c34f166645).
+Its inactive manifest SHA-256 is
+`35c932f13e9bf2f3a3b2d21926c4962b3318f12f266613a5307f1a4a6ba1c3df`;
+the protected six-callable closure is
+`e9882f8ad6b5104c955abd391843a6db8d79f3f32e5fef9bf9bda4bdcfa15740`.
+The stock base guideline must equal `.github/native-review.md` byte-for-byte.
+
+The dormant producer reads both supported result files in the original stock
+job and retains only their bounded public metadata. Its supervisor, carrier and
+retained-input reader bind the exact original assignment, run, step, publication
+bytes and checks. Configured scope comes from the protected observer profile's
+`scope_inputs`, bound to the canonical assignment scope, not from stock prose.
+Neither a green job nor missing, skipped or stale phase evidence means clean.
+Changed-head clean requires the original retained blocker, exact stock history
+and an independently verified explicit resolution.
+
+This source rebind adds no native assignment or enrollment. The native workflow
+still requires its separate pilot flag and protected positive assignment;
+ordinary signed review, fresh post-ready CI, App-only delivery and native
+activation remain separate gates. Do not install a live profile as part of
+delivering this dormant source.
+
 After the accepted successor-control cutover, use explicit dispatch mode
 `app-current` for subsequent read-only App qualification. It selects
 `--qualify-app --qualification-stage current`; mode `app` retains the original

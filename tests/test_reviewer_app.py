@@ -721,6 +721,9 @@ with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
                 '.github/native-exact-schedule.json\n'
                 '.github/native-exact-replay.json\n'
                 'scripts/native_actions.py\n'
+                'scripts/native_stock_results.py\n'
+                '.github/native-review.md\n'
+                '.factory/skills/review-guidelines/SKILL.md\n'
                 'scripts/native_supervisor.py\n'
                 '.github/native-exact-resolutions.json\n'
             ),'sparse-checkout-cone-mode':False})

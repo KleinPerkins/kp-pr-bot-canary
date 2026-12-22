@@ -13,7 +13,6 @@ SUMMARY = '<!-- droid-review-summary:v1 -->'
 COMPLETION = re.compile(r'<!-- droid-review-completed:v1 head=([0-9a-f]{40}) run=[1-9][0-9]* attempt=1 -->')
 INLINE_OWNER = '<!-- factory-pr-inline-comment: run-type=droid-review -->'
 PRIORITY = {'P0': 'critical', 'P1': 'major', 'P2': 'material', 'P3': 'minor'}
-PASSES = {'candidates', 'validator'}
 OPEN = re.compile(r'\*\*(\d+) open findings?\*\*(?: · `P[0-3]: \d+`)*\Z')
 PARENT_COUNT = r'\*\*Droid found ([1-9]\d*) issues?\*\* \(([1-9]\d* P[0-3](?:, [1-9]\d* P[0-3])*)\)'
 LINK = re.compile(r'- \[([^\n]+)\]\((https://github\.com/[^)\n]+#discussion_r\d+)\)\Z')
@@ -109,17 +108,33 @@ def _finding(wrapped, inline, parent, sticky, h, trigger, actor, patches, begin,
     return finding, parent['id'], declaration.groups()
 
 
-def review_input_digest(binding, scope, brief_text, material):
-    need(type(brief_text) is str and 0 < len(brief_text.encode()) <= 32_768, 'bounded frozen PR brief required')
-    inventory = {
-        'binding': binding,
-        'merge_base_sha': scope['merge_base_sha'],
-        'diff_sha256': scope['diff_sha256'],
-        'source_catalog_sha256': E.digest(E.canonical(scope['source_catalog'])),
-        'brief_sha256': E.digest(brief_text.encode()),
-        'material_sha256': E.digest(E.canonical(material)),
-    }
-    return E.digest(E.canonical(inventory))
+def completed_passes(receipt, binding, job, begin, published):
+    """Validate the protected projection of both original stock result files."""
+    common = {'version', 'repository', 'pr', 'head_sha', 'base_ref', 'at', 'count'}
+    try:
+        need(type(receipt) is dict and receipt.keys() ==
+             {'binding', 'action_sha', 'job_id', 'candidates', 'validator'}, 'missing stock pass results')
+        E._binding(receipt['binding'])
+        need(receipt['binding'] == binding and receipt['action_sha'] == ACTION_SHA
+             and E._positive(job) and E._positive(receipt['job_id']) and receipt['job_id'] == job,
+             'stock pass results belong to a different attempt')
+        candidate, validator = receipt['candidates'], receipt['validator']
+        for result, fields in ((candidate, common), (validator, common | {'skipped'})):
+            need(type(result) is dict and result.keys() == fields
+                 and type(result['version']) is int and result['version'] == 1
+                 and result['repository'] == binding['repository']
+                 and type(result['pr']) is int and result['pr'] == binding['pr']
+                 and result['head_sha'] == binding['head_sha'] and result['base_ref'] == 'main'
+                 and type(result['count']) is int and 0 <= result['count'] <= E.MAX_REPORT_ROWS,
+                 'unsupported, incomplete or foreign stock result')
+        need(candidate['count'] == validator['count'] and type(validator['skipped']) is int
+             and validator['skipped'] == 0
+             and begin <= E._time(candidate['at']) <= E._time(validator['at']) <= published,
+             'stock results do not cover the complete ordered pair')
+    except (ValueError, TypeError, KeyError):
+        return None
+    return {'job_id': receipt['job_id'], 'result_counts': [candidate['count'], validator['count']],
+            'candidates_at': candidate['at'], 'validator_at': validator['at']}
 
 
 def terminal_status(producer, binding, end):
@@ -278,10 +293,13 @@ def selected_threads(selection, binding, begin, parents, comments, prior_history
 
 
 def project(*, binding, scope, producer, summary, reviews, inline, files, brief_text, material, source, requested,
-            verified_resolutions=(), prior_history=None, attempt_observation_at=None):
+            verified_resolutions=(), prior_history=None, attempt_observation_at=None, stock_history=None):
     """`producer`, `binding`, and `scope` must come from protected independent readers.
 
     `producer['terminal']` is the independently observed run outcome, not publication content.
+    `producer['configured_scope_sha256']` comes from the protected assignment, not stock inputs.
+    `producer['pass_completion']` comes from the original result files, selected in the exact
+    stock job by a protected reader. A green job, fixture or intended settings cannot supply it.
     `producer['sticky_update']` binds unique authenticated before and current selections to this run.
     `producer['threads']` binds the current review and inline IDs, and immutable prior observations.
     `producer['publication_final']` attests that collection of the exact observed publication is final.
@@ -297,7 +315,8 @@ def project(*, binding, scope, producer, summary, reviews, inline, files, brief_
     manifest = scope['paths']
     inventory = sorted(row['path'] for row in manifest)
     accepted_citations = material_request(material)
-    input_digest = review_input_digest(binding, scope, brief_text, material)
+    need(type(brief_text) is str and 0 < len(brief_text.encode()) <= 32_768, 'bounded frozen PR brief required')
+    configured = E.digest(E.canonical([brief_text, material, requested]))
     need((scope['head_sha'], scope['base_sha']) == (h, b)
          and E.digest(scope['trusted_instructions'].encode()) == binding['instructions_sha256']
          and E.digest(E.canonical(inventory)) == binding['inventory_sha256']
@@ -306,7 +325,7 @@ def project(*, binding, scope, producer, summary, reviews, inline, files, brief_
          and producer['action_sha'] == ACTION_SHA
          and producer['binding'] == binding and producer['diff_sha256'] == scope['diff_sha256']
          and producer['merge_base_sha'] == scope['merge_base_sha']
-         and producer['pass_input_sha256'] == dict.fromkeys(PASSES, input_digest)
+         and producer.get('configured_scope_sha256') == configured
          and type(producer.get('publisher_id')) is int and producer['publisher_id'] > 0,
          'producer or scope is not bound to the exact protected assignment')
     actor = producer['publisher_id']
@@ -322,7 +341,7 @@ def project(*, binding, scope, producer, summary, reviews, inline, files, brief_
          and sum(COMPLETION.fullmatch(line) is not None for line in lines) == 1,
          'summary is not the exact current producer publication')
     state = marker(lines[1], 'droid-review-state:v1')
-    need(state.get('head') == h and state.get('base') == b and state.get('reviewed') == [h]
+    need(state.get('head') == h and state.get('base') == b
          and type(state.get('findings')) is list and len(state['findings']) <= E.MAX_REPORT_ROWS,
          'stock structured state is stale or malformed')
     origin = None
@@ -330,6 +349,10 @@ def project(*, binding, scope, producer, summary, reviews, inline, files, brief_
         origin = sticky_origin(producer.get('sticky_update'), binding, summary, actor, begin, posted, marker_end)
     else:
         need('sticky_update' not in producer, 'new publication contradicts independently observed sticky selection')
+    open_rows = state['findings']
+    if state.get('reviewed') != [h] or (attempt_observation_at is not None and verified_resolutions):
+        need(origin is not None and stock_history is not None, 'retained stock history is unverified')
+        open_rows = stock_history(state, origin)
     inventory_set = set(inventory)
     need(len(files) == len(inventory_set) == len(inventory)
          and {row['filename'] for row in files} == inventory_set, 'publication file inventory differs')
@@ -341,6 +364,9 @@ def project(*, binding, scope, producer, summary, reviews, inline, files, brief_
         observation = success_observation(producer.get('terminal'), binding, end, attempt_observation_at)
         outcome = 'completed' if observation is not None else 'unknown'
     gaps = [] if outcome == 'completed' else ['Independent successful completion of this exact run is unverified.']
+    passes = completed_passes(producer.get('pass_completion'), binding, producer.get('stock_job_id'), begin, updated)
+    if passes is None:
+        gaps.append('Both original stock pass results are not verified for this attempt.')
     unsettled = False
     patches = {}
     try:
@@ -369,7 +395,7 @@ def project(*, binding, scope, producer, summary, reviews, inline, files, brief_
     finding_keys = set()
     trigger = {'url': pr_url, 'api_url': f'{api}/pulls/{pr}',
                'identity': (binding['repository_id'], pr, binding['pr_node_id'])}
-    for wrapped in state['findings']:
+    for wrapped in open_rows:
         try:
             found, parent_id, claim = _finding(wrapped, comments, parents, summary, h, trigger, actor, patches,
                                                begin, updated, scope['source_catalog'])
@@ -397,7 +423,7 @@ def project(*, binding, scope, producer, summary, reviews, inline, files, brief_
     clean = bool(len(visible) > 1 and visible[0] == CLEAN_VERDICT
                  and (visible[1] == lead or visible[1].startswith(lead + ' '))
                  and visible.count(CLEAN_VERDICT) == 1 and not any(line in VERDICTS for line in visible))
-    if state['findings']:
+    if open_rows:
         severity = Counter(row['source_label'] for row in findings)
         if visible[:1] == [BLOCKING_VERDICT] and not any(severity[level] for level in ('P0', 'P1', 'P2')):
             gaps.append('The blocking summary has no attributable blocking finding.')
@@ -426,7 +452,7 @@ def project(*, binding, scope, producer, summary, reviews, inline, files, brief_
             raise
 
     material_gaps, notes = assess(accepted_citations, '\n'.join(prose), material_source,
-                                  clean_lead=lead if clean and not state['findings'] else None)
+                                  clean_lead=lead if clean and not open_rows else None)
     if not covers_changes(notes, manifest, patches):
         gaps.append('Published context lacks an exact changed locus or pure-rename destination citation, '
                     'or the change includes unsupported Git mode metadata.')
@@ -448,13 +474,14 @@ def project(*, binding, scope, producer, summary, reviews, inline, files, brief_
         extensions={'publication': {'summary_id': summary['id'], 'body_sha256': E.digest(body(summary).encode()),
                                     'created_at': summary['created_at'], 'updated_at': summary['updated_at'],
                                     'final_observation_sha256': finalized,
-                                    'diff_sha256': scope['diff_sha256'], 'review_input_sha256': input_digest,
+                                    'diff_sha256': scope['diff_sha256'], 'configured_scope_sha256': configured,
                                     'threads': {
                                         'reviews': thread_digests({i: parents[i] for i in parent_claims}),
                                         'inline': thread_digests({i: r for i, r in comments.items()
                                                                   if r.get('html_url') in linked}),
                                     },
-                                    'assessment': notes, **({'sticky_origin': origin} if origin else {}),
+                                    'assessment': notes, **({'pass_completion': passes} if passes is not None else {}),
+                                    **({'sticky_origin': origin} if origin else {}),
                                     **({'same_attempt_success_observation': observation}
                                        if observation is not None else {})}},
     ))

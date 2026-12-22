@@ -39,7 +39,8 @@
     "README.md",
     "SECURITY.md",
     "CODEOWNERS",
-    "_ops"
+    "_ops",
+    ".factory/skills/review-guidelines/SKILL.md"
   ],
   "integration_allowlist": [
     "scripts/local_review.py",
@@ -65,6 +66,7 @@
     "scripts/native_observer_child.py",
     "tests/fixtures/native-consume-clock.json",
     ".github/native-review.md",
+    ".factory/skills/review-guidelines/SKILL.md",
     "scripts/native_review_readback.py",
     "scripts/native_review_publication.py",
     "scripts/native_review_scope.py",
@@ -79,6 +81,7 @@
     "scripts/native_actions.py",
     "scripts/native_supervisor.py",
     "scripts/native_producer.py",
+    "scripts/native_stock_results.py",
     "scripts/native_holder.py",
     ".github/workflows/native-observer.yml",
     ".github/workflows/native-review.yml"

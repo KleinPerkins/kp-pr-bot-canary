@@ -10,7 +10,7 @@ NOTICE_FILES = FILES + ('native_notice.py',)
 SUPERVISED_FILES = NOTICE_FILES + ('native_supervisor.py',)
 SETTLEMENT_FILES = SUPERVISED_FILES + ('native_settlement.py','native_actions.py','native_observer_child.py',
     'native_consume_guard.py','native_review_readback.py','native_review_scope.py','native_review_diff.py',
-    'native_review_material.py','native_review_publication.py','review_evidence.py')
+    'native_review_material.py','native_review_publication.py','review_evidence.py','native_stock_results.py')
 
 
 def verify_package(manifest, read_installed, read_protected, *, notices=False, supervised=False, settlement=False):

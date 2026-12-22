@@ -79,12 +79,13 @@ def validate_provisional(c,value,payload,obs):
          'invalid provisional stock identity')
     row = value['selection']
     fields = {'selection','id','result','observed','expected','created','updated','base_limit',
-              'command_at','run_started','run_status','run_conclusion'}
+              'command_at','run_started','run_status','run_conclusion','summary_sha256'}
     need(type(row) is dict and row.get('result') in ('blocked','clean'),'invalid provisional selection')
     if row['result'] == 'blocked':
-        fields |= {'review','inline','reviewed_at','inline_at'}
+        fields |= {'review','inline','reviewed_at','inline_at','review_sha256','inline_sha256'}
     need(set(row) == fields and row['selection'] == 'current'
          and row['run_status'] == 'in_progress' and row['run_conclusion'] is None
+         and all(oid(row[k],64) for k in fields & {'summary_sha256','review_sha256','inline_sha256'})
          and all(positive(row[k]) for k in ('id','observed','expected','base_limit'))
          and all(row[k] <= 120 for k in ('observed','expected','base_limit'))
          and (row['observed'] != row['expected']) == (row['result'] == 'blocked'),

@@ -48,6 +48,10 @@
       "needs": "guard",
       "steps": [
         {
+          "name": "Prepare fresh stock result paths",
+          "run": "mkdir -m 700 -- \"$RUNNER_TEMP/canary-stock-results\""
+        },
+        {
           "name": "Publish from the exact stock action",
           "uses": "Factory-AI/droid-action@035954f0d86a72304d87a75a8625aa34699e1274",
           "with": {
@@ -58,7 +62,31 @@
             "auto_fix": "false",
             "include_suggestions": "false",
             "use_sticky_comment": "true",
-            "retry_mode": "off"
+            "retry_mode": "off",
+            "review_candidates_path": "${{ runner.temp }}/canary-stock-results/review_candidates.json",
+            "review_validated_path": "${{ runner.temp }}/canary-stock-results/review_validated.json",
+            "review_badges": "text",
+            "include_agent_prompts": "false",
+            "review_category_chips": "false",
+            "review_summary": "comment",
+            "review_summary_sections": "verdict,findings,details"
+          }
+        },
+        {
+          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "persist-credentials": false,
+            "fetch-depth": 64,
+            "path": "canary-stock-observer"
+          }
+        },
+        {
+          "name": "Observe stock pass results",
+          "working-directory": "canary-stock-observer",
+          "run": "python3 -I -B scripts/native_producer.py stock",
+          "env": {
+            "CI_READ_TOKEN": "${{ github.token }}"
           }
         }
       ]

@@ -16,7 +16,7 @@ from native_profile import slot
 FINALITY = 'canary-same-attempt-success-observation/v1'
 REPLAY_PROFILE = '.github/native-exact-replay.json'
 REPLAY_POLICY = '.github/review-enrollments.json'
-EVALUATOR_SHA256 = '59d963953e6c663c8da7266bb97b3a3d9796658229c5ebed94a2fd279c47914b'
+EVALUATOR_SHA256 = 'e9882f8ad6b5104c955abd391843a6db8d79f3f32e5fef9bf9bda4bdcfa15740'
 SETTLEMENT_FILES = ('scripts/native_capture.py', 'scripts/native_exact.py', 'scripts/native_notice.py',
                     'scripts/native_profile.py', 'scripts/native_settlement.py')
 EVALUATOR_FILES = dict(readback='native_review_readback',publication='native_review_publication',

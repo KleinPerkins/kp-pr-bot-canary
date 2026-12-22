@@ -9,7 +9,7 @@
     "assignment": "53d407db338880dfbb47c121ad58ec7f728adac7de48f8e1fd8205611f2108a1",
     "before": "e801f1484b250b671d7a45a657eca1186871f7cf2ccf7b77f888305361250e3e",
     "data": {
-      "profile_sha256": "ef9f10a519b7bfb087e881b8a164f866022be05ab804630b50f38d950e24114a",
+      "profile_sha256": "9fd36744ebcb2fdcd3731087cbf7ded5aa2b542e0f4a185e25863ddfcbeb45d8",
       "selection": {
         "base_limit": 4,
         "command_at": "2026-12-16T12:00:58Z",
@@ -22,6 +22,7 @@
         "run_started": "2026-12-16T12:00:59Z",
         "run_status": "in_progress",
         "selection": "current",
+        "summary_sha256": "ed478a2dacd429251566d52df3daa6248c8cc597151921cbb710cb49f2f5cf63",
         "updated": "2026-12-16T12:01:03Z"
       },
       "stock_closed": "2026-12-16T12:01:03Z",
@@ -125,6 +126,7 @@
         "id": 10,
         "inline": 11,
         "run": 123,
+        "summary_sha256": "406d7642c014344124f33c431d4161c9daf2b06cfa502fb134b4db4b5dfa81a0",
         "test_sha": "cc252b6d74e17d4d8266a839bc3e2b161794dba7",
         "timer_sha": "ae67f1da2ee5d4ae9c35fc9486a316a3288903c5",
         "updated": "2026-12-16T12:00:03Z"
@@ -192,7 +194,7 @@
           }
         },
         {
-          "body": "<!-- droid-review-summary:v1 -->\n<!-- droid-review-state:v1 {\"base\":\"97a6d63594cbb1c392d1646e7049a3e4433323b9\",\"findings\":[],\"head\":\"76f8264f5e1c6f309c9c809e0b8b1db70df161bd\",\"reviewed\":[\"76f8264f5e1c6f309c9c809e0b8b1db70df161bd\"]} -->\n### \ud83d\udfe2 Looks good to merge\nNo issues found in `76f8264`. Factory evidence v1: \\{\"checks\":\\[\\{\"at\":\"head\",\"criterion\":\"Review the timeout\",\"kind\":\"context\",\"line\":2,\"path\":\"timer.py\",\"source\\_line\":\"limit = 5\",\"status\":\"inspected\"\\},\\{\"at\":\"head\",\"criterion\":\"Review the timeout\",\"kind\":\"test\",\"line\":1,\"path\":\"test\\_timer.py\",\"source\\_line\":\"assert configured\\_limit\\(\\) == 5\",\"status\":\"inspected-not-run\"\\}\\],\"limitations\":\\[\\]\\}\n<!-- droid-review-completed:v1 head=76f8264f5e1c6f309c9c809e0b8b1db70df161bd run=124 attempt=1 -->",
+          "body": "<!-- droid-review-summary:v1 -->\n<!-- droid-review-state:v1 {\"base\":\"97a6d63594cbb1c392d1646e7049a3e4433323b9\",\"findings\":[{\"id\":\"timeout\",\"sev\":\"P1\",\"state\":\"resolved\",\"finding\":{\"state\":\"resolved\",\"fixedIn\":\"76f8264f5e1c6f309c9c809e0b8b1db70df161bd\"},\"thread\":11,\"commentId\":11}],\"head\":\"76f8264f5e1c6f309c9c809e0b8b1db70df161bd\",\"reviewed\":[\"9e65b30370632bf044ed2b49d0aef0dd21f58ffb\",\"76f8264f5e1c6f309c9c809e0b8b1db70df161bd\"]} -->\n\n### 🟢 Looks good to merge\n\nNo issues found in `76f8264`. Factory evidence v1: \\{\"checks\":\\[\\{\"at\":\"head\",\"criterion\":\"Review the timeout\",\"kind\":\"context\",\"line\":2,\"path\":\"timer.py\",\"source\\_line\":\"limit = 5\",\"status\":\"inspected\"\\},\\{\"at\":\"head\",\"criterion\":\"Review the timeout\",\"kind\":\"test\",\"line\":1,\"path\":\"test\\_timer.py\",\"source\\_line\":\"assert configured\\_limit\\(\\) == 5\",\"status\":\"inspected-not-run\"\\}\\],\"limitations\":\\[\\]\\}\n\n<!-- droid-review-completed:v1 head=76f8264f5e1c6f309c9c809e0b8b1db70df161bd run=124 attempt=1 -->",
           "created_at": "2026-12-16T12:00:02Z",
           "html_url": "https://github.com/KleinPerkins/kp-pr-bot-canary/pull/4#issuecomment-10",
           "id": 10,

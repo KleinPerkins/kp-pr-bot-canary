@@ -14,10 +14,12 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 
 import native_observer_child as child
 import review_contract as contract
-from native_actions import (AFTER_PATH, Read, Readback, attempt_jobs, context, encode, one_job)
+from native_actions import (AFTER_PATH, GUIDELINES, INSTRUCTIONS, PHASES, PHASE_TITLE, PUBLISH, STOCK, Read, Readback, attempt_jobs, context,
+                            encode, one_job, stock_notes, stock_step)
 from native_exact import REPO, RID, SCHEDULE_PATH, check_rules, complete_page, current_schedule, digest, need, oid
 from native_notice import BEFORE_PATH, JOBS, SUPERVISOR, assignment, authorize_provider, original
-from native_settlement import _protected_checkout
+from native_settlement import EVALUATOR_FILES, EVALUATOR_SHA256, _protected_checkout
+from native_stock_results import ACTION_SHA, observe
 from native_supervisor import (TITLE, carrier_notices, decode_supervisor, supervise, supervisor_notice)
 
 PROFILE = '.github/native-observer-profile.json'
@@ -52,7 +54,7 @@ class Producer:
         need(contract.canonical(self.profile) == profile
              and digest(profile) == self.policy.get('native_exact_observer_sha256')
              and type(self.profile) is dict and set(self.profile) ==
-                 {'before_workflow','base_timer_sha','timer_sha','test_sha','child_sha256'}
+                 {'before_workflow','base_timer_sha','timer_sha','test_sha','child_sha256','scope_inputs'}
              and all(oid(self.profile[k]) for k in ('base_timer_sha','timer_sha','test_sha'))
              and oid(self.profile['child_sha256'],64)
              and self.profile['before_workflow']['path'] == BEFORE_PATH
@@ -120,8 +122,8 @@ class Producer:
         return issue,accepted,before
 
     def guard(self):
-        need(self.policy.get('native_exact_stock_attestation') == 'canary-stock-inputs/v1',
-             'no protected stock pass-input attestation binding')
+        self.configured_scope()
+        self.released_stock_evaluator()
         issue,accepted,_ = self.custody()
         consumed_at = contract.timestamp(accepted['consumed_at'])
         checked = self.clock()
@@ -134,6 +136,41 @@ class Producer:
                      consume=lambda issue_sha,proposal:
                          proposal == accepted == self.adapter.accepted(self.schedule,issue_sha))
         need(decision == accepted,'protected consume drifted')
+
+    def configured_scope(self):
+        scope = self.profile['scope_inputs']
+        instructions = self.blob(INSTRUCTIONS)
+        need(type(scope) is dict and scope.keys() == {'brief_text','material','requested'}
+             and digest(contract.canonical([scope[k] for k in ('brief_text','material','requested')]))
+             == self.schedule['scope'] and 0 < len(instructions) <= 32768
+             and self.blob(GUIDELINES) == instructions,
+             'stock guideline or frozen configured scope differs')
+        return scope
+
+    def released_stock_evaluator(self):
+        import native_review_publication as publication
+        seal = digest(contract.canonical({name:digest(self.blob(f'scripts/{module}.py'))
+                                         for name,module in EVALUATOR_FILES.items()}))
+        need(seal == self.policy.get('native_exact_evaluator_sha256') == EVALUATOR_SHA256
+             and callable(getattr(publication,'completed_passes',None)),
+             'no exact protected evaluator for the two supported stock results')
+
+    def stock(self):
+        self.custody()
+        self.configured_scope()
+        job = one_job(self.rows,STOCK,('in_progress',None))
+        publish = stock_step(job,PUBLISH)
+        collector = stock_step(job,PHASES,('in_progress',None))
+        need(contract.timestamp(publish['completed_at']) <= contract.timestamp(collector['started_at'])
+             <= self.clock(),'original stock result collection is out of order')
+        phases = observe(Path(self.env['RUNNER_TEMP'])/'canary-stock-results',self.schedule['target'],
+                         publish['started_at'],publish['completed_at'])
+        need(self.current() == self.schedule,'protected assignment moved during stock collection')
+        identity = dict(assignment=assignment(contract,self.schedule),run=self.run,attempt=1,
+                        revision=self.revision,job=job['id'],action=ACTION_SHA)
+        notices = encode(contract,dict(identity=identity,passes=phases),title=PHASE_TITLE)
+        need(len(notices) == 1,'stock result projection exceeds single notice')
+        return notices
 
     def child_read(self,path):
         m = re.fullmatch(r'/contents/(timer\.py|test_timer\.py|\.github/workflows/native-(?:observer|review)\.yml)\?ref=([a-f0-9]{40})',path)
@@ -172,17 +209,16 @@ class Producer:
             profile['prior'] = dict(head=head,base=old['target']['base_sha'],run=old_after['observer']['run'],
                                     timer_sha=self.child_read('/contents/timer.py?ref='+head)['sha'],
                                     test_sha=self.child_read('/contents/test_timer.py?ref='+head)['sha'],
-                                    **{k:row[k] for k in ('id','inline','created','updated')})
+                                    **{k:row[k] for k in ('id','inline','created','updated','summary_sha256')})
         lineage = dict(reservation=self.reserve,assignment=assignment(contract,self.schedule),
                        previous=prior['terminal_sha256'] if prior else None,
                        nonce=secrets.token_hex(16),observed=observed)
         if self.phase == 'after':
             issue,accepted,_ = self.custody()
-            stock = one_job(self.rows,'Factory publish')
-            steps = [s for s in stock['steps'] if s['name'] == 'Publish from the exact stock action']
-            need(len(steps) == 1 and (steps[0]['status'],steps[0]['conclusion']) == ('completed','success'),
-                 'stock action did not finish successfully')
-            started,closed = steps[0]['started_at'],steps[0]['completed_at']
+            stock = one_job(self.rows,STOCK)
+            step = stock_step(stock,PUBLISH)
+            stock_notes(contract,self.read,stock,self.summary,self.schedule,None)
+            started,closed = step['started_at'],step['completed_at']
             lineage.update(before=issue['value']['pre_issue_receipt_sha256'],
                            issue=digest(contract.canonical(issue)),command=accepted['command'],
                            accepted_at=accepted['consumed_at'],stock_job=stock['id'])
@@ -234,51 +270,39 @@ class Producer:
 
     def retain(self,wire):
         """Keep only the frozen brief/scope and exact public publication, not stock logs or prompts."""
-        need(self.policy.get('native_exact_stock_attestation') == 'canary-stock-inputs/v1',
-             'no protected stock pass-input attestation binding')
-        from native_review_publication import ACTION_SHA, PASSES, review_input_digest
         from native_review_scope import discover
-        from reviewer_app import API, git_tuple
+        from reviewer_app import git_tuple
         need(self.phase == 'after','only the original after run retains public inputs')
         # Reauthenticate the original supervisor message before using the child projection.
         self.carrier(wire)
         after = contract.parse(wire)['payload']
-        issue,accepted,before = self.custody()
+        _,_,before = self.custody()
         carrier = one_job(self.rows,JOBS['after'])
-        stock = one_job(self.rows,'Factory publish')
+        stock = one_job(self.rows,STOCK)
         need(after['data']['stock_job'] == stock['id']
              and contract.timestamp(carrier['completed_at']) <= self.clock(),
              'retention is not downstream of the exact stock and carrier jobs')
-        # The protected stock integration must report actual consumed pass input digests.
-        # A digest reconstructed from the intended inputs is not that observation.
-        marker = 'CANARY_STOCK_INPUTS_V1 '
-        log = API(self.env['CI_READ_TOKEN']).job_log(stock['id'])
-        witnesses = []
-        for line in log.splitlines():
-            cleaned = re.sub(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ','',line)
-            if cleaned.startswith(marker):
-                witnesses.append(contract.parse(cleaned[len(marker):].encode()))
-        need(len(witnesses) == 1,'no unique original stock pass-input witness')
-        original_inputs = witnesses[0]
-        keys = ('brief_text','material','requested')
-        need(type(original_inputs) is dict and set(original_inputs) ==
-             {'binding','pass_input_sha256','action_sha',*keys}
-             and original_inputs['action_sha'] == ACTION_SHA
-             and digest(contract.canonical([original_inputs[k] for k in keys])) == self.schedule['scope'],
-             'original stock witness is outside the approved public scope')
-        binding = original_inputs['binding']
+        scope = self.configured_scope()
         target = self.schedule['target']
-        from review_evidence import _binding
-        _binding(binding)
-        need(all(binding[k] == target[k] for k in ('repository','repository_id','pr','pr_node_id','head_sha','base_sha'))
-             and binding['workflow_sha'] == self.trusted and binding['run_id'] == self.run
-             and binding['run_attempt'] == 1 and binding['provider'] == 'factory'
-             and binding['workflow_ref'] == self.env['GITHUB_WORKFLOW_REF'],'stock witness identity differs')
         plan = git_tuple(target['head_sha'],target['base_sha'],self.env['CI_READ_TOKEN'],
                          inspect=lambda git,_:discover(git,target['base_sha'],target['head_sha']))
-        input_sha = review_input_digest(binding,plan,original_inputs['brief_text'],original_inputs['material'])
-        need(original_inputs['pass_input_sha256'] == dict.fromkeys(PASSES,input_sha),
-             'stock pass input does not match exact approved Git scope')
+        replay = self.blob('.github/native-exact-replay.json')
+        profile = contract.parse(replay)
+        from native_profile import slot
+        need(digest(replay) == self.policy['native_exact_profile_sha256']
+             and contract.canonical(profile) == replay and profile['schema'] == 'canary-exact-replay/v1'
+             and profile['scope_sha256'] == self.schedule['scope'] and profile['slot'] == slot(self.schedule)
+             and plan['trusted_instructions'].encode() == self.blob(INSTRUCTIONS)
+             and plan['diff_sha256'] == target['diff_sha256'] and plan['merge_base_sha'] == target['merge_base_sha'],
+             'stock replay policy or immutable Git scope differs')
+        binding = {k:target[k] for k in ('repository','repository_id','pr','pr_node_id','head_sha','base_sha')}
+        binding.update(workflow_sha=self.revision,workflow_ref=self.env['GITHUB_WORKFLOW_REF'],run_id=self.run,
+                       run_attempt=1,attempt_id=f'actions-{self.run}-1',provider='factory',
+                       instructions_sha256=digest(self.blob(INSTRUCTIONS)),rubric_sha256=digest(contract.RUBRIC.encode()),
+                       policy_sha256=digest(contract.canonical(profile['policy'])),
+                       inventory_sha256=digest(contract.canonical(sorted(item['path'] for item in plan['paths']))))
+        from review_evidence import _binding
+        _binding(binding)
         number,actor = target['pr'],self.schedule['publisher']
         row = after['data']['selection']
         def public(route,names,wanted):
@@ -296,15 +320,13 @@ class Producer:
         inline = public(root+'/comments',('id','body','user','commit_id','original_commit_id','path','side','line',
                                           'original_line','pull_request_review_id','pull_request_url','html_url',
                                           'created_at','updated_at'),[row['inline']] if blocked else [])
-        body,_,inline_body,url = child.publication(number,target['head_sha'],target['base_sha'],self.run,
-                                                    row['observed'],row['expected'],row['id'],row.get('inline'))
-        need((summary['body'],summary['html_url'],summary['created_at'],summary['updated_at']) ==
-             (body,url,row['created'],row['updated']),'original sticky changed before retention')
+        need((child.body_digest(summary),summary['created_at'],summary['updated_at']) ==
+             (row['summary_sha256'],row['created'],row['updated']),'original sticky changed before retention')
         if blocked:
             review,comment = reviews[0],inline[0]
-            review_body = (f'<!-- droid-review:v1 head={target["head_sha"]} -->\n\n'
-                           f'**Droid found 1 issue** (1 P1) in `{target["head_sha"][:7]}`. [Summary]({url})')
-            need(review['body'] == review_body and comment['body'] == inline_body,
+            need((child.body_digest(review),child.body_digest(comment),review['submitted_at'],
+                  comment['created_at'],comment['updated_at']) ==
+                 (row['review_sha256'],row['inline_sha256'],row['reviewed_at'],row['inline_at'],row['inline_at']),
                  'original review or inline body changed before retention')
         api_files = self.read(root+'/files?per_page=100')
         need(type(api_files) is list and len(api_files) == 1 and api_files[0]['filename'] == 'timer.py',
@@ -317,7 +339,9 @@ class Producer:
         producer = dict(action_sha=ACTION_SHA,binding=binding,publisher_id=actor,
                         diff_sha256=target['diff_sha256'],merge_base_sha=target['merge_base_sha'],
                         started_at=after['data']['stock_started'],completed_at=after['data']['stock_closed'],
-                        pass_input_sha256=original_inputs['pass_input_sha256'],
+                        configured_scope_sha256=self.schedule['scope'],stock_job_id=stock['id'],
+                        pass_completion=stock_notes(contract,self.read,stock,self.summary,self.schedule,binding,
+                                                    publication_at=summary['updated_at']),
                         terminal=dict(binding=binding,completed_at=after['data']['stock_closed'],
                                       status='in_progress',conclusion=None),
                         threads=dict(binding=binding,reviews=[r['id'] for r in reviews],
@@ -326,7 +350,7 @@ class Producer:
             producer['sticky_update'] = dict(binding=binding,observed_before=before['observed'],
                                               previous=before['data'],current=[summary])
         inputs = dict(binding=binding,producer=producer,summary=summary,reviews=reviews,inline=inline,files=files,
-                      **{k:original_inputs[k] for k in keys})
+                      **scope)
         need(self.adapter.complete_current_view(target,inputs,actor) ==
              {k:inputs[k] for k in ('summary','reviews','inline','files')}
              and self.current() == self.schedule,'public view or assignment moved before retention')
@@ -336,12 +360,15 @@ class Producer:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('mode',choices=('guard','collect','carrier','retain'))
+    parser.add_argument('mode',choices=('guard','stock','collect','carrier','retain'))
     args = parser.parse_args()
     need(bool(os.environ.get('CI_READ_TOKEN')),'no Actions read token')
     producer = Producer(os.environ,Read(contract,os.environ['CI_READ_TOKEN']))
     if args.mode == 'guard':
         producer.guard()
+    elif args.mode == 'stock':
+        for notice in producer.stock():
+            print(notice)
     elif args.mode == 'collect':
         wire = base64.urlsafe_b64encode(contract.canonical(producer.collect())).decode('ascii')
         with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:

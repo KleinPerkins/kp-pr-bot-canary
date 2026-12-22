@@ -8,11 +8,18 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from native_exact import (API_ROOT, REPO, RID, Exact, complete_page, digest, need, oid,
                           project_row, workflow_source)
 from native_notice import BEFORE_PATH, CHECKS_APP, FRAME, JOBS, PATH, PIECE, SUPERVISOR, Receipts, assignment
+from native_stock_results import ACTION_SHA, validate_projection
 
 AFTER_PATH = '.github/workflows/native-review.yml'
 CHILD = 'scripts/native_observer_child.py'
+INSTRUCTIONS = '.github/native-review.md'
+GUIDELINES = '.factory/skills/review-guidelines/SKILL.md'
 RETAIN = 'Canary retained public inputs'
 TITLE = 'Canary public inputs v1'
+STOCK = 'Factory publish'
+PUBLISH = 'Publish from the exact stock action'
+PHASES = 'Observe stock pass results'
+PHASE_TITLE = 'Canary stock pass results v1'
 PUBLICATION = ('summary', 'reviews', 'inline', 'files')
 INPUTS = {'binding','producer','brief_text','material','requested',*PUBLICATION}
 N = r'[1-9][0-9]{0,18}'
@@ -124,14 +131,14 @@ def one_job(rows, name, status=('completed','success')):
     return chosen[0]
 
 
-def retained_notes(c, read, job, run):
+def job_notes(c, read, job, run, name):
     url = job['check_run_url']
     match = re.fullmatch(re.escape(API_ROOT)+rf'/check-runs/({N})',url)
     need(match is not None,'unexpected retained check route')
     path = '/check-runs/'+match[1]
     row = read(path)
     count = row['output']['annotations_count']
-    need(str(row['id']) == match[1] and row['name'] == RETAIN and row['app']['id'] == CHECKS_APP
+    need(str(row['id']) == match[1] and row['name'] == name and row['app']['id'] == CHECKS_APP
          and row['head_sha'] == run['head_sha'] and row['check_suite']['id'] == run['check_suite_id']
          and (row['status'],row['conclusion']) == ('completed','success')
          and type(count) is int and 0 < count <= 24,'retained publication check identity differs')
@@ -140,20 +147,49 @@ def retained_notes(c, read, job, run):
     return notes
 
 
-def encode(c, value):
+def retained_notes(c, read, job, run):
+    return job_notes(c,read,job,run,RETAIN)
+
+
+def stock_step(job, name, outcome=('completed','success')):
+    rows = [row for row in job['steps'] if row['name'] == name]
+    need(len(rows) == 1 and (rows[0]['status'],rows[0]['conclusion']) == outcome,
+         'missing exact stock workflow step')
+    return rows[0]
+
+
+def stock_notes(c, read, job, run, schedule, binding, *, publication_at=None):
+    publish,observe = (stock_step(job,n) for n in (PUBLISH,PHASES))
+    t = c.timestamp
+    need(t(job['started_at']) <= t(publish['started_at']) <= t(publish['completed_at'])
+         <= t(observe['started_at']) <= t(observe['completed_at']) <= t(job['completed_at']),
+         'stock workflow step chronology differs')
+    rows = [r for r in job_notes(c,read,job,run,STOCK) if r['title'] == PHASE_TITLE]
+    need(len(rows) == 1,'no unique original stock result projection')
+    value = decode(c,rows,title=PHASE_TITLE)
+    identity = dict(assignment=assignment(c,schedule),run=run['id'],attempt=1,
+                    revision=run['head_sha'],job=job['id'],action=ACTION_SHA)
+    need(type(value) is dict and value.keys() == {'identity','passes'} and value['identity'] == identity,
+         'stock result projection belongs to another assignment or attempt')
+    validate_projection(value['passes'],schedule['target'],publish['started_at'],
+                        publication_at if publication_at is not None else publish['completed_at'])
+    return dict(value['passes'],binding=binding,action_sha=ACTION_SHA,job_id=job['id'])
+
+
+def encode(c, value, *, title=TITLE):
     wire = c.canonical(value)
     data = base64.urlsafe_b64encode(wire).decode('ascii')
     parts = [data[i:i+PIECE] for i in range(0,len(data),PIECE)]
     need(0 < len(parts) <= 24,'retained publication exceeds annotation bound')
     seal = digest(wire)
-    return [f'::notice file={PATH},line=1,col=1,title={TITLE}::{i}/{len(parts)} {seal} {s}'
+    return [f'::notice file={PATH},line=1,col=1,title={title}::{i}/{len(parts)} {seal} {s}'
             for i,s in enumerate(parts,1)]
 
 
-def decode(c, notes):
+def decode(c, notes, *, title=TITLE):
     parts, seals = {}, set()
     for row in notes:
-        need(row['title'] == TITLE and row['path'] == PATH and row['annotation_level'] == 'notice'
+        need(row['title'] == title and row['path'] == PATH and row['annotation_level'] == 'notice'
              and all(row[k] == 1 for k in ('start_line','end_line','start_column','end_column'))
              and row.get('raw_details') in ('',None), 'unexpected retained publication annotation')
         message = row['message']
@@ -254,7 +290,43 @@ class Readback:
         need(type(inputs) is dict and set(inputs) == INPUTS
              and digest(self.c.canonical([inputs[k] for k in ('brief_text','material','requested')])) == schedule['scope'],
              'retained public input scope differs')
+        self.check_retained(schedule,after,inputs,run,rows)
         return inputs
+
+    def check_retained(self,schedule,after,inputs,run,rows):
+        stock = one_job(rows,STOCK)
+        step = stock_step(stock,PUBLISH)
+        selected = after['data']['selection']
+        producer = inputs['producer']
+        bound = inputs['binding']
+        instructions = self.source(run['head_sha'],INSTRUCTIONS)
+        need(self.source(run['head_sha'],GUIDELINES) == instructions
+             and bound['instructions_sha256'] == digest(instructions),'retained stock guideline source differs')
+        summary = inputs['summary']
+        expected = [(summary,'summary_sha256')]
+        if selected['result'] == 'blocked':
+            review, = inputs['reviews']
+            inline, = inputs['inline']
+            need((review['id'],review['submitted_at'],inline['id'],inline['created_at'],inline['updated_at']) ==
+                 (selected['review'],selected['reviewed_at'],selected['inline'],selected['inline_at'],selected['inline_at']),
+                 'retained review or inline identity differs')
+            expected += [(review,'review_sha256'),(inline,'inline_sha256')]
+        else:
+            need(inputs['reviews'] == inputs['inline'] == [],'retained clean selection contains finding rows')
+        need((summary['id'],summary['created_at'],summary['updated_at']) ==
+             (selected['id'],selected['created'],selected['updated'])
+             and all(digest(row['body'].encode()) == selected[key] for row,key in expected)
+             and (producer['started_at'],producer['completed_at']) == (step['started_at'],step['completed_at'])
+             == (after['data']['stock_started'],after['data']['stock_closed'])
+             and producer['configured_scope_sha256'] == schedule['scope']
+             and producer['binding'] == bound and producer['stock_job_id'] == after['data']['stock_job'] == stock['id']
+             and all(bound[key] == schedule['target'][key]
+                     for key in ('repository','repository_id','pr','pr_node_id','head_sha','base_sha'))
+             and bound['workflow_sha'] == run['head_sha'] and bound['run_id'] == run['id'] and bound['run_attempt'] == 1
+             and bound['workflow_ref'] == f'{REPO}/{AFTER_PATH}@refs/heads/main' and bound['provider'] == 'factory'
+             and producer['pass_completion'] == stock_notes(self.c,self.read,stock,run,schedule,bound,
+                                                            publication_at=summary['updated_at']),
+             'retained input differs from the original stock phase or public snapshot')
 
     def complete_current_view(self,target,inputs,publisher):
         number = target['pr']

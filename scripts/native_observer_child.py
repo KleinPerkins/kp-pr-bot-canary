@@ -10,6 +10,8 @@ REPO = 'KleinPerkins/kp-pr-bot-canary'
 RID = 1297059298
 API = 'https://api.github.com/repos/'+REPO
 MAX = 38_000
+MAX_WORKFLOW = 8192
+MAX_PUBLIC_BODY = 4096
 PROFILE = 'canary-public-timer/v1'
 OUTPUT = 'canary-provisional-observation/v1'
 BEFORE_WORKFLOW = '.github/workflows/native-observer.yml'
@@ -50,6 +52,38 @@ def num(value):
     return type(value) is int and 1 <= value < 10**12
 
 
+def body_digest(row):
+    body = row['body']
+    need(type(body) is str and 0 < len(body.encode()) <= MAX_PUBLIC_BODY)
+    return hash256(body.encode())
+
+
+def stock_state(row, head, base, run, blocked, prior=None):
+    body_digest(row)
+    lines = [line for line in row['body'].splitlines() if line.strip()]
+    summary = '<!-- droid-review-summary:v1 -->'
+    marker = '<!-- droid-review-state:v1 '
+    completed = f'<!-- droid-review-completed:v1 head={head} run={run} attempt=1 -->'
+    need(len(lines) >= 4 and lines[0] == summary and lines[1].startswith(marker)
+         and lines[1].endswith(' -->') and lines[-1] == completed and lines.count(summary) == 1
+         and sum(line.startswith(marker) for line in lines) == 1
+         and sum(line.startswith('<!-- droid-review-completed:v1 ') for line in lines) == 1)
+    value = strict(lines[1][len(marker):-4])
+    reviewed = [head] if prior is None else [prior['head'],head]
+    need(type(value) is dict and value.get('head') == head and value.get('base') == base
+         and value.get('reviewed') == reviewed and type(value.get('findings')) is list)
+    findings = value['findings']
+    opened = [item for item in findings if item['state'] == 'open']
+    older = [item for item in findings if item['state'] != 'open']
+    need(len(opened) == int(blocked) and (not older if prior is None else
+         len(older) == 1 and older[0]['state'] == 'resolved' and older[0]['commentId'] == prior['inline']
+         and older[0]['finding']['fixedIn'] == head))
+    verdicts = ('### 🟢 Looks good to merge','### 🟡 Changes recommended','### 🔴 Blocking issues found')
+    need(lines[2] in (verdicts[1:] if blocked else verdicts[:1])
+         and not any(line in verdicts for line in lines[3:]))
+    return opened
+
+
 def utc(value):
     need(type(value) is str and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ',value,re.ASCII) is not None)
     return datetime.strptime(value,'%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
@@ -66,44 +100,8 @@ def read_bytes(row, path, pin, pattern):
     return int(match[1])
 
 
-TITLE = 'Reconcile the declared timeout with its assertion'
-DETAIL = 'A timer uses a changed default.'
-WHY = 'The existing expectation may no longer hold.'
-VERIFY = 'Verify the timeout contract with the timer test.'
 TIMER = b'# The documented timeout is five seconds.\nlimit = '
 WEB = 'https://github.com/'+REPO
-
-
-def publication(pr, head, base, run, observed, expected, summary_id, inline_id=None):
-    """Reconstruct the one retained public timer profile, never serialize input prose."""
-    state = dict(head=head,base=base,reviewed=[head],findings=[])
-    material = [dict(kind=kind,at='head',path=path,line=line,source_line=source,
-                     criterion='Review the timeout',status=status)
-                for kind,path,line,source,status in (
-                    ('context','timer.py',2,f'limit = {observed}','inspected'),
-                    ('test','test_timer.py',1,f'assert configured_limit() == {expected}','inspected-not-run'))]
-    typed = 'Factory evidence v1: '+canonical(dict(checks=material,limitations=[])).decode()
-    evidence = re.sub(r'([\\`*_\[\]{}()|#!>~])',r'\\\1',typed)
-    root = f'{WEB}/pull/{pr}'
-    result, inline = 'clean',None
-    rows = ['### 🟢 Looks good to merge',f'No issues found in `{head[:7]}`. '+evidence]
-    if observed != expected:
-        need(num(inline_id))
-        url = f'{root}#discussion_r{inline_id}'
-        finding = dict(id='timeout',title=TITLE,severity='P1',body=DETAIL,why=WHY,verification=VERIFY,
-                       category='correctness',state='open',path='timer.py',line=2,side='RIGHT',startLine=None,
-                       also_at=[],outside_diff=False,threadUrl=url,threadId=inline_id)
-        state['findings'] = [dict(id='timeout',sev='P1',finding=finding,state='open',thread=inline_id,
-                                  commentId=inline_id,url=url)]
-        rows = ['### 🟡 Changes recommended',evidence,'**1 open finding** · `P1: 1`',f'- [{TITLE}]({url})']
-        marker = canonical(dict(id='timeout',title=TITLE,sev='P1',cat='correctness',head=head)).decode()
-        inline = (f'`P1` **{TITLE}**\n\n{DETAIL}\n\n<!-- droid-finding:v1 {marker} -->\n'
-                  '<!-- factory-pr-inline-comment: run-type=droid-review -->')
-        result = 'blocked'
-    body = '\n'.join(['<!-- droid-review-summary:v1 -->',
-                      f'<!-- droid-review-state:v1 {canonical(state).decode()} -->',*rows,
-                      f'<!-- droid-review-completed:v1 head={head} run={run} attempt=1 -->'])
-    return body,result,inline,f'{root}#issuecomment-{summary_id}'
 
 
 def collect(req, read, profile_pin):
@@ -127,9 +125,13 @@ def collect(req, read, profile_pin):
     graph = read('/contents/'+path+'?ref='+p['base'])
     need(graph['path'] == path and graph['type'] == 'file' and graph['encoding'] == 'base64'
          and graph['sha'] == workflow['blob_sha'] and type(graph['size']) is int
-         and type(graph['content']) is str and len(graph['content']) <= 4096)
-    source = base64.b64decode(graph['content'],validate=True)
-    need(base64.b64encode(source).decode() == graph['content'] and 0 < len(source) == graph['size']
+         and 0 < graph['size'] <= MAX_WORKFLOW
+         and type(graph['content']) is str and len(graph['content']) <= 11200)
+    encoded = graph['content'].replace('\n','')
+    source = base64.b64decode(encoded,validate=True)
+    canonical_encoded = base64.b64encode(source).decode()
+    wrapped = '\n'.join(canonical_encoded[i:i+60] for i in range(0,len(canonical_encoded),60))
+    need(graph['content'] in (canonical_encoded,wrapped,wrapped+'\n') and len(source) == graph['size']
          and hashlib.sha1(f'blob {len(source)}\0'.encode()+source).hexdigest() == workflow['blob_sha']
          and hash256(source) == workflow['content_sha256'])
     meta = read(f"/actions/workflows/{o['workflow']}")
@@ -138,7 +140,7 @@ def collect(req, read, profile_pin):
     issue = f"/issues/{p['pr']}"
     prior = p['prior']
     if prior is not None:
-        shape(prior,'head base timer_sha test_sha run id inline created updated')
+        shape(prior,'head base timer_sha test_sha run id inline created updated summary_sha256')
         need(all(oid(prior[k]) for k in ('head','base','timer_sha','test_sha')) and prior['head'] != p['head']
              and all(num(prior[k]) for k in ('id','run','inline')) and utc(prior['created']) <= utc(prior['updated']))
     shape(lineage,'reservation assignment previous nonce observed' +
@@ -193,12 +195,13 @@ def collect(req, read, profile_pin):
         if phase == 'before':
             actual,expected = timer(prior['head'],prior['timer_sha']),expectation(prior['head'],prior['test_sha'])
             need(actual != expected and max(actual,expected) <= 120)
-            body,_,_,url = publication(p['pr'],prior['head'],prior['base'],prior['run'],actual,expected,
-                                       prior['id'],prior['inline'])
-            need(row['id'] == prior['id'] and row['body'] == body and row['html_url'] == url
+            findings = stock_state(row,prior['head'],prior['base'],prior['run'],True)
+            url = f"{WEB}/pull/{p['pr']}#issuecomment-{prior['id']}"
+            need(findings[0]['thread'] == prior['inline']
+                 and row['id'] == prior['id'] and body_digest(row) == prior['summary_sha256'] and row['html_url'] == url
                  and row['created_at'] == prior['created']
                  and row['updated_at'] == prior['updated'] and utc(row['updated_at']) <= utc(o['started']))
-            return [dict(id=prior['id'],body=body,user=dict(type='Bot',id=p['publisher']),issue_url=API+issue,
+            return [dict(id=prior['id'],body=row['body'],user=dict(type='Bot',id=p['publisher']),issue_url=API+issue,
                          html_url=url,created_at=prior['created'],updated_at=prior['updated'])]
         command = read(f"/issues/comments/{lineage['command']}")
         need(command['id'] == lineage['command'] and command['user']['id'] == p['actor']
@@ -238,11 +241,13 @@ def collect(req, read, profile_pin):
              and all(type(raw_files[0][k]) is type(v) and raw_files[0][k] == v for k,v in file.items()))
         reviews = publisher_rows(root+'/reviews')
         inline = publisher_rows(root+'/comments')
-        body,result,inline_body,summary_url = publication(p['pr'],p['head'],p['base'],o['run'],actual,expected,
-                                                          row['id'],inline[0]['id'] if len(inline) == 1 else None)
-        need(row['body'] == body and row['html_url'] == summary_url)
+        result = 'blocked' if actual != expected else 'clean'
+        findings = stock_state(row,p['head'],p['base'],o['run'],result == 'blocked',prior)
+        summary_url = f"{WEB}/pull/{p['pr']}#issuecomment-{row['id']}"
+        need(row['html_url'] == summary_url)
         projected = dict(selection='current',id=row['id'],result=result,observed=actual,expected=expected,
                          created=row['created_at'],updated=row['updated_at'],base_limit=old,
+                         summary_sha256=body_digest(row),
                          command_at=command['created_at'],run_started=run['run_started_at'],
                          run_status=run['status'],run_conclusion=run['conclusion'])
         if result == 'clean':
@@ -258,13 +263,12 @@ def collect(req, read, profile_pin):
                  and review['html_url'] == f"{WEB}/pull/{p['pr']}#pullrequestreview-{review['id']}"
                  and comment['html_url'] == f"{WEB}/pull/{p['pr']}#discussion_r{comment['id']}"
                  and comment['pull_request_url'] == API+root
-                 and review['body'] == (f'<!-- droid-review:v1 head={p["head"]} -->\n\n**Droid found 1 issue**'
-                                        f' (1 P1) in `{p["head"][:7]}`. [Summary]({summary_url})')
-                 and comment['body'] == inline_body
+                 and findings[0]['thread'] == comment['id']
                  and utc(o['started']) <= utc(review['submitted_at']) <= utc(o['closed'])
                  and utc(o['started']) <= utc(comment['created_at']) == utc(comment['updated_at']) <= utc(o['closed']))
             projected.update(review=review['id'],inline=comment['id'],reviewed_at=review['submitted_at'],
-                             inline_at=comment['created_at'])
+                             inline_at=comment['created_at'],review_sha256=body_digest(review),
+                             inline_sha256=body_digest(comment))
         return projected
 
     first,second = snapshot(),snapshot()
