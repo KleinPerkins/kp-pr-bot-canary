@@ -286,11 +286,30 @@ Neither a green job nor missing, skipped or stale phase evidence means clean.
 Changed-head clean requires the original retained blocker, exact stock history
 and an independently verified explicit resolution.
 
-This source rebind adds no native assignment or enrollment. The native workflow
-still requires its separate pilot flag and protected positive assignment;
-ordinary signed review, fresh post-ready CI, App-only delivery and native
-activation remain separate gates. Do not install a live profile as part of
-delivering this dormant source.
+This setup adds no native assignment or enrollment. Only `Factory publish`,
+which depends on the native guard, has `id-token: write` for the pinned stock
+action's existing Factory App exchange. The workflow still requires its separate
+pilot flag and protected positive assignment. Ordinary signed review, fresh
+post-ready CI, App-only delivery and native activation remain separate gates.
+Do not install a live profile or key as part of delivering this dormant source.
+
+For a later authorized one-PR assignment, obtain the exact ruleset's current
+repository GET through the incumbent authenticated owner route. Verify it is the
+direct active tag rule for `refs/tags/dev-review/native-<PR>/*`, with only update
+and deletion restrictions and an explicitly present `bypass_actors: []`.
+Store its `native_exact.owner_rule_proof` projection in the protected schedule's
+`rule` field, including GitHub's live `updated_at`. The existing assignment
+pins the whole canonical schedule. Do not use a history timestamp, an omitted
+bypass list, or redacted readback as the owner source. Keep owner credentials
+out of the workflow and the schedule.
+
+The Producer and Reviewer App reread the exact live rule using their existing
+read access. The visible configuration and same `updated_at` instant must
+match, even if the timestamps use different offsets. If the live response
+shows bypass actors, it must show exactly `[]`. If it omits the field, the
+protected owner observation is the evidence, not the omission. The accepted
+check does not establish unseen historical edits to the hidden bypass list.
+Missing proof or detectable drift holds the assignment.
 
 After the accepted successor-control cutover, use explicit dispatch mode
 `app-current` for subsequent read-only App qualification. It selects
