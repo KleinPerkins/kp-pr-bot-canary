@@ -405,6 +405,76 @@ class CanaryContract(unittest.TestCase):
                              env={},capture_output=True,timeout=8)
         self.assertEqual((cli.returncode,cli.stdout,cli.stderr),(1,b"",b"Protected canary producer held.\n"))
 
+    def test_unassigned_policy_holds_native_producer_and_app_before_hosted_reads(self):
+        policy_path = ".github/review-enrollments.json"
+        raw = (ROOT / policy_path).read_bytes()
+
+        def blob(path):
+            self.assertEqual(path, policy_path)
+            return raw
+
+        checkout = (ROOT, None, lambda: None, None, blob)
+        trusted, token = "a" * 40, "inert"
+        with patch.dict(sys.modules), patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            import native_producer as producer
+            import native_settlement as settlement
+            import reviewer_app as app
+
+            with (patch.object(producer, "_protected_checkout", return_value=checkout),
+                  patch.object(settlement, "_protected_checkout", return_value=checkout),
+                  patch.object(producer.Read, "page", side_effect=AssertionError("unexpected hosted read")) as read,
+                  patch.object(app.API, "request", side_effect=AssertionError("unexpected hosted API call")) as request):
+                env = {"GITHUB_WORKFLOW_SHA": trusted, "CI_READ_TOKEN": token}
+                with self.assertRaisesRegex(ValueError, "^no positive protected producer assignment$"):
+                    producer.Producer(env, producer.Read(producer.contract, token))
+                with self.assertRaisesRegex(app.Rejected, "^native assignment is held or absent$"):
+                    app.protected_native_gate(app.API(token), 42, sha256(raw).hexdigest(), trusted, None, ready=False)
+                read.assert_not_called()
+                request.assert_not_called()
+
+    def test_observe_stock_result_files_projects_only_complete_pairs(self):
+        with patch.dict(sys.modules), patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from native_stock_results import observe
+
+        target = dict(repository="KleinPerkins/kp-pr-bot-canary", pr=42, head_sha="a" * 40)
+        started, generated = "2026-12-19T00:00:01Z", "2026-12-19T00:00:02.123Z"
+        validated, closed = "2026-12-19T00:00:03Z", "2026-12-19T00:00:04Z"
+        meta = dict(repo=target["repository"], prNumber=target["pr"], headSha=target["head_sha"], baseRef="main")
+        accepted = dict(id="finding-a", path="timer.py", side="RIGHT", line=2, startLine=None,
+                        commit_id=target["head_sha"], title="Inert title", body="Inert prose",
+                        category="correctness", severity="P1", security=False)
+        rejected = dict(accepted, id="finding-b", line=4)
+        candidates = dict(version=1, meta=dict(meta, generatedAt=generated), comments=[accepted, rejected])
+        results = [dict(status="approved", comment=dict(accepted, outside_diff=False,
+                        why="Inert explanation", verification="Inert verification")),
+                   dict(status="rejected", candidate={k: v for k, v in rejected.items() if k != "id"},
+                        reason="Inert rationale")]
+        validator = dict(version=1, meta=dict(meta, validatedAt=validated), results=results,
+                         reviewSummary={"filesSkipped": []})
+        for label, first, second, count in (
+            ("empty", dict(candidates, comments=[]), dict(validator, results=[]), 0),
+            ("nonempty", candidates, validator, 2),
+            ("missing candidates", None, validator, None),
+            ("missing validator", candidates, None, None),
+            ("skipped files", candidates, dict(validator, reviewSummary={"filesSkipped": ["timer.py"]}), None),
+            ("mismatched revision", candidates, dict(validator, meta=dict(validator["meta"], headSha="b" * 40)), None),
+            ("mismatched dispositions", candidates, dict(validator, results=results[::-1]), None),
+            ("stale candidates", dict(candidates, meta=dict(meta, generatedAt="2026-12-18T00:00:01Z")), validator, None),
+        ):
+            with self.subTest(label=label), TemporaryDirectory(prefix="canary-stock-results-") as scratch:
+                directory = Path(scratch)
+                for name, phase in (("review_candidates.json", first), ("review_validated.json", second)):
+                    if phase is not None:
+                        (directory / name).write_text(json.dumps(phase), encoding="utf-8")
+                if count is None:
+                    with self.assertRaisesRegex(ValueError, "^stock result collection held$"):
+                        observe(directory, target, started, closed)
+                else:
+                    projection = dict(target, version=1, base_ref="main", count=count)
+                    self.assertEqual(observe(directory, target, started, closed),
+                                     dict(candidates=dict(projection, at=generated),
+                                          validator=dict(projection, at=validated, skipped=0)))
+
     def test_protected_ownership(self):
         check_ownership(ROOT)
 
