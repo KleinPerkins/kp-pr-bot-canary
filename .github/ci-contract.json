@@ -84,7 +84,9 @@
     "scripts/native_stock_results.py",
     "scripts/native_holder.py",
     ".github/workflows/native-observer.yml",
-    ".github/workflows/native-review.yml"
+    ".github/workflows/native-review.yml",
+    "timer.py",
+    "test_timer.py"
   ],
   "legacy": {
     "mode": "historical-until-control-cutover",

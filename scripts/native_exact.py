@@ -14,6 +14,7 @@ WRITER = 6075049
 ROLES = ('reserve', 'issue', 'terminal', 'attempt')
 API_ROOT = f'https://api.github.com/repos/{REPO}'
 SCHEDULE_PATH = '.github/native-exact-schedule.json'
+RULE_CONFIG = ('id','source','source_type','name','target','enforcement','conditions','rules')
 
 
 class Hold(ValueError):
@@ -147,8 +148,37 @@ class CreateResponse:
         return status,body
 
 
-def rule_fields(rule):
-    return {key:rule[key] for key in ('id','target','enforcement','updated_at','conditions','rules','bypass_actors')}
+def rule_revision(contract, value):
+    need(type(value) is str and re.fullmatch(
+        r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])',
+        value), 'missing or malformed live ruleset revision')
+    return contract.timestamp(value)
+
+
+def owner_rule_proof(contract, rule, number):
+    """Project the full configuration from the authenticated owner's current rule GET."""
+    fields = (*RULE_CONFIG,'updated_at','bypass_actors')
+    update = {'type':'update','parameters':{'update_allows_fetch_and_merge':False}}
+    need(type(rule) is dict and all(k in rule for k in fields)
+         and type(rule['id']) is int and 0 < rule['id'] < 10**19 and rule['id'] != 28823862
+         and type(number) is int and 0 < number < 10**9
+         and rule['source'] == REPO and rule['source_type'] == 'Repository'
+         and type(rule['name']) is str and 0 < len(rule['name']) <= 255 and rule['name'].strip()
+         and rule['target'] == 'tag' and rule['enforcement'] == 'active'
+         and rule['conditions'] == {'ref_name':{'include':[f'refs/tags/dev-review/native-{number}/*'],'exclude':[]}}
+         and rule['bypass_actors'] == []
+         and type(rule['rules']) is list and len(rule['rules']) == 2
+         and {'type':'deletion'} in rule['rules']
+         and ({'type':'update'} in rule['rules'] or
+              contract.canonical(update)
+              in [contract.canonical(row) for row in rule['rules']]),
+         'no exact owner-verified active native ruleset with explicit zero bypass')
+    rule_revision(contract,rule['updated_at'])
+    return {key:rule[key] for key in fields}
+
+
+def verify_owner_rule(contract, proof, number):
+    need(owner_rule_proof(contract,proof,number) == proof,'unexpected protected native rule proof fields')
 
 
 def ref(target, role):
@@ -162,38 +192,40 @@ def ref(target, role):
 
 
 def check_rules(contract, read, policy, schedule):
+    layer = schedule.get('rule')
+    target = schedule['target']
+    need(target['repository'] == REPO and type(target['repository_id']) is int and target['repository_id'] == RID,
+         'native ruleset repository differs')
+    verify_owner_rule(contract,layer,target['pr'])
     need(policy['portable_review_tag_ruleset'] == 28823862
          and policy['portable_review_tag_writer'] == WRITER
          and len(contract.review_keys(policy)) == 1, 'unqualified incumbent writer policy')
     contract.verify_review_ref_guard(read, policy)
-    layer = schedule['rule']
     rule = read(f"/rulesets/{layer['id']}")
-    number = schedule['target']['pr']
-    need(set(layer) == {'id','updated_at','detail_sha256'}
-         and type(layer['id']) is int and layer['id'] != 28823862
-         and rule.get('id') == layer['id'] and rule.get('target') == 'tag'
-         and rule.get('enforcement') == 'active'
-         and contract.timestamp(rule['updated_at']) == contract.timestamp(layer['updated_at'])
-         and rule.get('conditions') == {'ref_name': {'include': [f'refs/tags/dev-review/native-{number}/*'],
-                                                      'exclude': []}}
-         and 'bypass_actors' in rule and rule['bypass_actors'] == []
-         and sorted(x['type'] for x in rule['rules']) == ['deletion','update']
-         and digest(contract.canonical(rule_fields(rule))) == layer['detail_sha256'],
-         'native update and deletion must be separately protected with visible zero bypass')
+    # A redacted bypass list proves nothing. The protected owner read binds it to
+    # the live revision; both readers must still observe the full public controls.
+    need(type(rule) is dict and contract.canonical({k:rule.get(k) for k in RULE_CONFIG})
+         == contract.canonical({k:layer[k] for k in RULE_CONFIG})
+         and rule_revision(contract,rule.get('updated_at')) == rule_revision(contract,layer['updated_at'])
+         and ('bypass_actors' not in rule or rule['bypass_actors'] == []),
+         'live native ruleset differs from protected owner proof')
 
 
 def load_schedule(contract, policy, read_blob, number):
-    enrollment = policy['native_exact_assignment']
-    need(set(enrollment) == {'pr','repository_id','state','schedule_sha256'}
-         and enrollment['repository_id'] == RID and enrollment['pr'] == number
+    enrollment = policy.get('native_exact_assignment')
+    need(type(enrollment) is dict and set(enrollment) == {'pr','repository_id','state','schedule_sha256'}
+         and type(number) is int and 0 < number < 10**9 and type(enrollment['pr']) is int
+         and type(enrollment['repository_id']) is int and enrollment['repository_id'] == RID and enrollment['pr'] == number
          and enrollment['state'] == 'assigned' and oid(enrollment['schedule_sha256'],64),
          'no qualified pinned native assignment')
     data = read_blob(SCHEDULE_PATH)
     need(type(data) is bytes and len(data) <= 30000 and digest(data) == enrollment['schedule_sha256'],
          'protected native schedule bytes do not match enrollment')
     schedule = contract.parse(data)
-    need(type(schedule) is dict and contract.canonical(schedule) == data and schedule.get('pr') == number,
+    need(type(schedule) is dict and contract.canonical(schedule) == data
+         and type(schedule.get('pr')) is int and schedule['pr'] == number,
          'protected native schedule is not closed canonical assignment')
+    verify_owner_rule(contract,schedule.get('rule'),number)
     return schedule
 
 

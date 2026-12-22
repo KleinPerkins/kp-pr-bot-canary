@@ -46,6 +46,13 @@
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 15,
       "needs": "guard",
+      "permissions": {
+        "contents": "read",
+        "actions": "read",
+        "checks": "read",
+        "pull-requests": "read",
+        "id-token": "write"
+      },
       "steps": [
         {
           "name": "Prepare fresh stock result paths",

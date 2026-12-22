@@ -48,6 +48,11 @@ NATIVE_ACTIONS = ("scripts/native_actions.py", "scripts/native_supervisor.py", "
                   "scripts/native_stock_results.py", "scripts/native_holder.py",
                   ".github/workflows/native-observer.yml", ".github/workflows/native-review.yml")
 CODE.update(path for path in NATIVE_ACTIONS if path.endswith(".py"))
+# The native observer reads these as source fixtures; the shard must not import them.
+NATIVE_TIMER_FIXTURES = {
+    "timer.py": rb"# The documented timeout is five seconds\.\nlimit = (?:[1-9][0-9]?|1[01][0-9]|120)\n",
+    "test_timer.py": rb"assert configured_limit\(\) == 5\n",
+}
 OWNER_RULES = {"/.github/** @KleinPerkins", "/.github/pr-automation.json @KleinPerkins",
                "/.github/pr-verification.json @KleinPerkins", "/_ops/** @KleinPerkins",
                "/scripts/** @KleinPerkins", "/tests/** @KleinPerkins", "/docs/** @KleinPerkins",
@@ -90,7 +95,8 @@ def check_policy(root: Path) -> None:
                                                "docs/github-delivery.md", ".github/review-enrollments.json",
                                                "scripts/create_review_pr.py", "tests/test_create_review_pr.py",
                                                "docs/pr-creation.md"] + PORTABLE + NATIVE_SIGNING
-            + list(NATIVE_INPUTS) + list(CONSUMER) + list(NATIVE_ACTIONS), "integration allowlist drift")
+            + list(NATIVE_INPUTS) + list(CONSUMER) + list(NATIVE_ACTIONS)
+            + list(NATIVE_TIMER_FIXTURES), "integration allowlist drift")
     require(policy["legacy"] == {"mode":"historical-until-control-cutover",
                                 "files":[".github/pr-automation.json", ".github/pr-recipe.json",
                                          ".github/pr-automation.lock.json", ".github/pr-verification.json"],
@@ -102,7 +108,8 @@ def check_policy(root: Path) -> None:
     require(all(isinstance(v, str) and len(v) > 30 for v in policy["coverage_mapping"].values()), "empty coverage mapping")
     for name in policy["legacy"]["files"]:
         regular(root / name)
-    for name in (".github/CODEOWNERS", "README.md", "AGENTS.md", "scripts/verify.py", *CODE, *NATIVE_INPUTS, *CONSUMER):
+    for name in (".github/CODEOWNERS", "README.md", "AGENTS.md", "scripts/verify.py", *CODE,
+                 *NATIVE_INPUTS, *CONSUMER, *NATIVE_TIMER_FIXTURES):
         regular(root / name)
     require((root/GUIDELINES).read_bytes() == (root/".github/native-review.md").read_bytes(),
             "stock base guideline differs from the independently pinned evaluator instructions")
@@ -161,6 +168,10 @@ def check_surface(root: Path) -> None:
         require(not path.stat().st_mode & 0o111, f"canary fixture must not be executable: {relative}")
         if relative.startswith(".github/workflows/"):
             require(relative in {".github/workflows/ci.yml", ".github/workflows/reviewer-app.yml", ".github/workflows/review-followups.yml", *NATIVE_ACTIONS[-2:]}, f"unexpected workflow: {relative}")
+        elif relative in NATIVE_TIMER_FIXTURES:
+            with path.open("rb") as fixture:
+                require(re.fullmatch(NATIVE_TIMER_FIXTURES[relative], fixture.read(128)) is not None,
+                        f"invalid inert timer fixture: {relative}")
         elif path.suffix == ".py":
             require(relative in CODE | OPTIONAL_CODE, f"unexpected code: {relative}")
         else:
@@ -176,6 +187,108 @@ def check_docs(root: Path) -> None:
         require(phrase in text.lower(), f"README successor contract missing: {phrase}")
     for phrase in ("GitHub Actions remain paused", "no workflow content belongs", "verifier App `4274739` posts"):
         require(phrase not in text, f"README retains obsolete active-design claim: {phrase}")
+
+
+def check_native_enrollment(root, c, n, producer, settlement):
+    from review_evidence import _policy
+
+    files = {n.SCHEDULE_PATH, producer.PROFILE, settlement.REPLAY_PROFILE}
+    resolution = ".github/native-exact-resolutions.json"
+    policy_raw = (root / settlement.REPLAY_POLICY).read_bytes()
+    policy = c.parse(policy_raw)
+    require(type(policy) is dict and policy.get("portable_review") == "v2", "missing ordinary review policy")
+    keys = {k for k in policy if k.startswith("native_exact_")}
+    if not keys:
+        require(not any(os.path.lexists(root / path) for path in files | {resolution}),
+                "native inputs without a protected assignment")
+        return policy_raw
+
+    pins = {producer.PROFILE:"native_exact_observer_sha256",
+            settlement.REPLAY_PROFILE:"native_exact_profile_sha256",
+            resolution:"native_exact_resolutions_sha256"}
+    required = {"native_exact_notice_version","native_exact_assignment","native_exact_settlement_sha256",
+                "native_exact_evaluator_sha256",pins[producer.PROFILE],pins[settlement.REPLAY_PROFILE]}
+    require(keys in (required,required | {pins[resolution]}) and type(policy["native_exact_notice_version"]) is int
+            and policy["native_exact_notice_version"] == 3 and policy.get("enabled") is True
+            and policy.get("schema") == "g1-review-enrollments/v1" and type(policy.get("repository_id")) is int
+            and policy["repository_id"] == n.RID
+            and policy.get("repository_names") == [n.REPO], "unexpected native policy fields or identity")
+    require(policy["native_exact_evaluator_sha256"] == settlement.EVALUATOR_SHA256
+            and policy["native_exact_settlement_sha256"] == n.digest((root/"scripts/native_settlement.py").read_bytes()),
+            "unbound native evaluator or settlement")
+
+    def blob(path):
+        file = root / path
+        regular(file)
+        require(not file.stat().st_mode & 0o111, "executable native input")
+        with file.open("rb") as stream:
+            data = stream.read(30001)
+        require(0 < len(data) <= 30000, "native input outside byte bound")
+        return data
+
+    def pinned(path):
+        raw = blob(path)
+        value = c.parse(raw)
+        require(type(value) is dict and c.canonical(value) == raw and n.digest(raw) == policy[pins[path]],
+                f"native policy pin differs: {path}")
+        return value
+
+    row = policy["native_exact_assignment"]
+    number = row.get("pr") if type(row) is dict else None
+    frozen = n.load_schedule(c,policy,blob,number)
+    require(set(frozen) == {"pr","node","head","rule","scope","paths","workflow","actor",
+                            "publisher","start","expiry","prior"}
+            and frozen["paths"] == ["timer.py"] and frozen["actor"] == producer.OWNER
+            and type(frozen["publisher"]) is int and frozen["publisher"] > 0
+            and frozen["publisher"] != producer.OWNER and n.oid(frozen["head"]) and n.oid(frozen["scope"],64)
+            and type(frozen["node"]) is str and re.fullmatch(r"PR_[\w-]{1,100}",frozen["node"],re.ASCII)
+            and c.timestamp(frozen["start"]) < c.timestamp(frozen["expiry"]),
+            "invalid one-PR native schedule")
+    observer = pinned(producer.PROFILE)
+    require(set(observer) == {"before_workflow","base_timer_sha","timer_sha","test_sha","child_sha256","scope_inputs"}
+            and all(n.oid(observer[k]) for k in ("base_timer_sha","timer_sha","test_sha"))
+            and observer["child_sha256"] == n.digest((root/"scripts/native_observer_child.py").read_bytes())
+            and observer["test_sha"] == n.git_oid("blob",(root/"test_timer.py").read_bytes()),
+            "invalid native observer profile")
+    for graph,path in ((frozen["workflow"],producer.AFTER_PATH),(observer["before_workflow"],producer.BEFORE_PATH)):
+        require(type(graph) is dict and graph.get("path") == path, "wrong native workflow path")
+        n.workflow_source(graph,frozen["head"],lambda _,p:(root/p).read_bytes())
+    scope = observer["scope_inputs"]
+    fields = ("brief_text","material","requested")
+    require(type(scope) is dict and set(scope) == set(fields) and type(scope["brief_text"]) is str
+            and all(type(scope[k]) is list for k in fields[1:])
+            and n.digest(c.canonical([scope[k] for k in fields])) == frozen["scope"], "native configured scope differs")
+    replay = pinned(settlement.REPLAY_PROFILE)
+    require(set(replay) == {"schema","slot","scope_sha256","policy"}
+            and replay["schema"] == "canary-exact-replay/v1" and type(replay["policy"]) is dict
+            and replay["slot"] == [n.RID,number,frozen["node"],frozen["head"]]
+            and replay["scope_sha256"] == frozen["scope"], "native replay slot or scope differs")
+    _policy(replay["policy"])
+    require(replay["policy"]["scope_sha256"] == frozen["scope"]
+            and replay["policy"]["required_passes"] == ["candidates","validator"],
+            "native replay policy does not cover the assigned scope and both passes")
+    prior = frozen["prior"]
+    require((prior is not None) == (pins[resolution] in keys) == os.path.lexists(root / resolution),
+            "native resolution and prior assignment disagree")
+    if prior is not None:
+        require(type(prior) is dict and set(prior) == {"schedule","terminal_sha256"}
+                and n.oid(prior["terminal_sha256"],64) and type(prior["schedule"]) is dict,
+                "invalid native predecessor designation")
+        old = prior["schedule"]
+        require(set(old) == (set(frozen) - {"pr","node","head","paths"}) | {"target"}
+                and old["prior"] is None and type(old["target"]) is dict,
+                "invalid first native predecessor shape")
+        target = c.validate_tuple(old["target"])
+        require((target["repository"],target["repository_id"],target["pr"],target["pr_node_id"])
+                == (n.REPO,n.RID,number,frozen["node"]) and target["head_sha"] != frozen["head"],
+                "native predecessor is not the same PR on a different head")
+        n.verify_owner_rule(c,old["rule"],number)
+        resolved = pinned(resolution)
+        require(set(resolved) == {"head","prior","resolutions"} and resolved["head"] == frozen["head"]
+                and resolved["prior"] == prior["terminal_sha256"] and type(resolved["resolutions"]) is list
+                and 0 < len(resolved["resolutions"]) <= 8, "native resolution differs from designated predecessor")
+    # Always exercise the unassigned entrypoints, even while testing an assigned checkout.
+    return c.canonical({k:v for k,v in policy.items() if k not in keys})
 
 
 class CanaryContract(unittest.TestCase):
@@ -254,6 +367,7 @@ class CanaryContract(unittest.TestCase):
                 self.assertEqual(job.get("needs"),needs)
                 self.assertEqual(job["runs-on"],"ubuntu-24.04")
                 self.assertEqual(job["timeout-minutes"],8)
+                self.assertNotIn("permissions",job)
                 self.assertEqual(len(job["steps"]),2)
                 self.assertEqual(job["steps"][0],checkout)
                 step = job["steps"][1]
@@ -263,7 +377,8 @@ class CanaryContract(unittest.TestCase):
                 self.assertEqual(step,dict(run=f"python3 -I -B scripts/native_producer.py {mode}",env=expected,
                                            **({"id":"observe"} if mode == "collect" else {})))
         stock = after["jobs"]["stock"]
-        self.assertEqual(set(stock),{"name","needs","steps","runs-on","timeout-minutes"})
+        self.assertEqual(set(stock),{"name","needs","steps","runs-on","timeout-minutes","permissions"})
+        self.assertEqual(stock["permissions"],dict(permissions,**{"id-token":"write"}))
         self.assertEqual((stock["name"],stock["needs"],stock["runs-on"],stock["timeout-minutes"]),
                          ("Factory publish","guard","ubuntu-24.04",15))
         fresh = {"name":"Prepare fresh stock result paths",
@@ -407,7 +522,6 @@ class CanaryContract(unittest.TestCase):
 
     def test_unassigned_policy_holds_native_producer_and_app_before_hosted_reads(self):
         policy_path = ".github/review-enrollments.json"
-        raw = (ROOT / policy_path).read_bytes()
 
         def blob(path):
             self.assertEqual(path, policy_path)
@@ -419,7 +533,9 @@ class CanaryContract(unittest.TestCase):
             import native_producer as producer
             import native_settlement as settlement
             import reviewer_app as app
+            import native_exact as native
 
+            raw = check_native_enrollment(ROOT,producer.contract,native,producer,settlement)
             with (patch.object(producer, "_protected_checkout", return_value=checkout),
                   patch.object(settlement, "_protected_checkout", return_value=checkout),
                   patch.object(producer.Read, "page", side_effect=AssertionError("unexpected hosted read")) as read,
@@ -431,6 +547,156 @@ class CanaryContract(unittest.TestCase):
                     app.protected_native_gate(app.API(token), 42, sha256(raw).hexdigest(), trusted, None, ready=False)
                 read.assert_not_called()
                 request.assert_not_called()
+
+    def test_exact_native_enrollment_is_a_single_closed_slot(self):
+        with (TemporaryDirectory(prefix="canary-one-slot-") as scratch,
+              patch.dict(sys.modules), patch.object(sys,"path",[str(ROOT/"scripts"),*sys.path])):
+            import native_exact as n
+            import native_producer as producer
+            import native_settlement as settlement
+            import review_contract as c
+
+            root = Path(scratch)
+            paths = (producer.BEFORE_PATH,producer.AFTER_PATH,"test_timer.py",
+                     "scripts/native_observer_child.py","scripts/native_settlement.py")
+            for path in paths:
+                (root/path).parent.mkdir(parents=True,exist_ok=True)
+                (root/path).write_bytes((ROOT/path).read_bytes())
+            policy = {k:v for k,v in load_json(ROOT/settlement.REPLAY_POLICY).items()
+                      if not k.startswith("native_exact_")}
+            policy_path = root/settlement.REPLAY_POLICY
+            base = c.canonical(policy)
+            policy_path.write_bytes(base)
+            check = lambda:check_native_enrollment(root,c,n,producer,settlement)
+            self.assertEqual(check(),base)
+            pr,head,node = 42,"a"*40,"PR_fixture"
+            inputs = dict(brief_text="Check the timer expectation.",material=[],requested=[])
+            scope = n.digest(c.canonical(list(inputs.values())))
+            def workflow(path,identity):
+                return dict(id=identity,repository=n.REPO,repository_id=n.RID,path=path,
+                            content_sha256=n.digest((root/path).read_bytes()))
+            frozen = dict(pr=pr,node=node,head=head,rule=owner_rule(pr),scope=scope,paths=["timer.py"],
+                          workflow=workflow(producer.AFTER_PATH,190),actor=producer.OWNER,publisher=123,
+                          start="2026-12-16T12:01:00Z",expiry="2026-12-16T12:05:00Z",prior=None)
+            observer = dict(before_workflow=workflow(producer.BEFORE_PATH,191),base_timer_sha="b"*40,
+                            timer_sha="c"*40,test_sha=n.git_oid("blob",(root/"test_timer.py").read_bytes()),
+                            child_sha256=n.digest((root/"scripts/native_observer_child.py").read_bytes()),scope_inputs=inputs)
+            replay = dict(schema="canary-exact-replay/v1",slot=[n.RID,pr,node,head],scope_sha256=scope,
+                          policy=dict(scope_sha256=scope,max_age_seconds=3600,required_passes=["candidates","validator"],
+                                      allowed_pairs=[dict(model="fixture",effort="medium")],
+                                      excluded_models=[],excluded_principals=[],model_aliases={},
+                                      severity_maps={"factory":{"P1":{"P1":"P1"}}}))
+
+            def install(*, schedule=frozen, observation=observer, projection=replay, assignment=None, **changes):
+                params = {"native_exact_notice_version":3, "native_exact_evaluator_sha256":settlement.EVALUATOR_SHA256,
+                          "native_exact_settlement_sha256":n.digest((root/"scripts/native_settlement.py").read_bytes())}
+                for path,row,pin in ((n.SCHEDULE_PATH,schedule,"schedule_sha256"),
+                                     (producer.PROFILE,observation,"native_exact_observer_sha256"),
+                                     (settlement.REPLAY_PROFILE,projection,"native_exact_profile_sha256")):
+                    data = c.canonical(row)
+                    (root/path).write_bytes(data)
+                    params[pin] = n.digest(data)
+                entry = dict(pr=pr,repository_id=n.RID,state="assigned",schedule_sha256=params.pop("schedule_sha256"))
+                if assignment is not None:
+                    entry.update(assignment)
+                policy_path.write_bytes(c.canonical(dict(policy,**params) |
+                                                        {"native_exact_assignment":entry} | changes))
+
+            install()
+            self.assertEqual(check(),base)
+            for label,reason,changes in (
+                ("second slot","unexpected native policy",{"native_exact_second_pr":43}),
+                ("held","no qualified pinned native assignment",{"assignment":{"state":"held"}}),
+                ("different PR","not closed canonical assignment",{"assignment":{"pr":43}}),
+                ("foreign repository","no qualified pinned native assignment",{"assignment":{"repository_id":1}}),
+                ("missing owner rule","no exact owner-verified",{"schedule":dict(frozen,rule={})}),
+                ("wrong timer path","invalid one-PR native schedule",{"schedule":dict(frozen,paths=["test_timer.py"])}),
+                ("wrong replay head","native replay slot",{"projection":dict(replay,slot=[n.RID,pr,node,"d"*40])}),
+                ("bad observer pin","native policy pin differs",{"native_exact_observer_sha256":"0"*64}),
+                ("changed scope","native configured scope differs",{"observation":dict(observer,scope_inputs=dict(inputs,material=["other"]))}),
+                ("no validator","both passes",{"projection":dict(replay,policy=dict(replay["policy"],required_passes=["candidates"]))}),
+            ):
+                with self.subTest(label=label),self.assertRaisesRegex((AssertionError,ValueError),reason):
+                    install(**changes)
+                    check()
+            prior_target = dict(repository=n.REPO,repository_id=n.RID,pr=pr,pr_node_id=node,
+                                head_sha="d"*40,base_sha="e"*40,merge_base_sha="f"*40,
+                                diff_sha256="1"*64,policy_sha256="2"*64)
+            prior = dict(schedule={k:v for k,v in frozen.items() if k not in ("pr","node","head","paths")}
+                                  | {"target":prior_target},terminal_sha256="3"*64)
+            resolution = root/".github/native-exact-resolutions.json"
+            resolved = c.canonical(dict(head=head,prior=prior["terminal_sha256"],resolutions=[
+                dict(id="timeout",prior_sha256="4"*64,head_sha=head,
+                     source_ref=f"https://github.com/{n.REPO}/pull/{pr}#issuecomment-1",evidence="Corrected timeout.")]))
+            resolution.write_bytes(resolved)
+            pin = {"native_exact_resolutions_sha256":n.digest(resolved)}
+            install(schedule=dict(frozen,prior=prior),**pin)
+            self.assertEqual(check(),base)
+            install(schedule=dict(frozen,prior=dict(prior,schedule=dict(prior["schedule"],
+                    target=dict(prior_target,pr=pr+1)))),**pin)
+            with self.assertRaisesRegex(AssertionError,"same PR on a different head"):
+                check()
+            resolution.unlink()
+            install()
+            with (root/n.SCHEDULE_PATH).open("ab") as stream:
+                stream.write(b" ")
+            with self.assertRaisesRegex(ValueError,"protected native schedule bytes do not match"):
+                check()
+            policy_path.write_bytes(base)
+            with self.assertRaisesRegex(AssertionError,"native inputs without a protected assignment"):
+                check()
+
+    def test_live_native_rule_requires_exact_owner_proof_and_current_revision(self):
+        with patch.dict(sys.modules), patch.object(sys,"path",[str(ROOT/"scripts"),*sys.path]):
+            import native_exact as n
+            import review_contract as c
+
+        pr = 42
+        proof = owner_rule(pr)
+        incumbent = load_json(ROOT/".github/review-enrollments.json")
+        writer = dict(id=28823862,target="tag",enforcement="active",
+                      updated_at=incumbent["portable_review_tag_ruleset_revision"],
+                      conditions=dict(ref_name=dict(include=["refs/tags/dev-review/*/*"],exclude=[])),
+                      rules=[dict(type=k) for k in ("creation","update","deletion")])
+        redacted = {k:v for k,v in proof.items() if k != "bypass_actors"}
+        redacted["updated_at"] = "2026-12-16T12:00:00.478Z"
+        schedule = dict(rule=proof,target=dict(repository=n.REPO,repository_id=n.RID,pr=pr))
+        self.assertEqual(n.owner_rule_proof(c,dict(proof,node_id="synthetic",current_user_can_bypass="never"),pr),
+                         proof)
+        read = {"/rulesets/28823862":writer,"/rulesets/720":proof}
+        n.check_rules(c,read.__getitem__,incumbent,schedule)
+        read["/rulesets/720"] = redacted
+        n.check_rules(c,read.__getitem__,incumbent,schedule)
+        for label,changed in (
+            ("missing rule",{}), ("old revision",dict(redacted,updated_at="2026-12-16T12:00:00.477Z")),
+            ("new revision",dict(redacted,updated_at="2026-12-16T12:00:00.479Z")),
+            ("truncated revision",dict(redacted,updated_at="2026-12-16T12:00:00Z")),
+            ("no zone",dict(redacted,updated_at="2026-12-16T12:00:00.478")),
+            ("no revision",{k:v for k,v in redacted.items() if k != "updated_at"}),
+            ("bypass visible and nonempty",dict(redacted,bypass_actors=[{"actor_id":23}])),
+            ("bypass visible but malformed",dict(redacted,bypass_actors=None)),
+            ("wrong ID",dict(redacted,id=721)), ("different name",dict(redacted,name="different")),
+            ("wrong source",dict(redacted,source="elsewhere/canary")),
+            ("inherited source",dict(redacted,source_type="Organization")),
+            ("inactive",dict(redacted,enforcement="disabled")),
+            ("branch not tag",dict(redacted,target="branch")),
+            ("wrong scope",dict(redacted,conditions=owner_rule(pr+1)["conditions"])),
+            ("weaker controls",dict(redacted,rules=[dict(type="update")])),
+            ("exception to update",dict(redacted,rules=[dict(type="deletion"),dict(
+                type="update",parameters=dict(update_allows_fetch_and_merge=True))])),
+        ):
+            with self.subTest(live=label),self.assertRaises(ValueError):
+                read["/rulesets/720"] = changed
+                n.check_rules(c,read.__getitem__,incumbent,schedule)
+        for wrong in (None, redacted, dict(proof,bypass_actors=[{"actor_id":23}]),
+                      dict(proof,updated_at=None), dict(proof,history_version=123),
+                      dict(proof,id=28823862), dict(proof,conditions=owner_rule(pr+1)["conditions"])):
+            with self.subTest(proof=wrong),self.assertRaises(ValueError):
+                n.check_rules(c,lambda _:self.fail("unqualified proof must hold before hosted reads"),incumbent,
+                              dict(schedule,rule=wrong))
+        with self.assertRaisesRegex(ValueError,"repository differs"):
+            n.check_rules(c,lambda _:self.fail("wrong repository must hold before hosted reads"),incumbent,
+                          dict(schedule,target=dict(schedule["target"],repository_id=1)))
 
     def test_observe_stock_result_files_projects_only_complete_pairs(self):
         with patch.dict(sys.modules), patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
@@ -499,7 +765,7 @@ class CanaryContract(unittest.TestCase):
         paths.remove(resolution_path)  # No protected resolution exists for the unassigned fixture.
         incumbent = load_json(ROOT / policy_path)
         self.assertEqual(incumbent["portable_review"], "v2")
-        self.assertFalse(any(name.startswith("native_exact_") for name in incumbent))
+        incumbent = {k:v for k,v in incumbent.items() if not k.startswith("native_exact_")}
         manifest = json.dumps({k: sha256((ROOT / ("scripts/"+v+".py")).read_bytes()).hexdigest()
                                for k,v in EVALUATOR.items()}, sort_keys=True, separators=(",", ":")).encode()
         self.assertEqual(sha256(manifest).hexdigest(),
@@ -547,7 +813,7 @@ class CanaryContract(unittest.TestCase):
         source = dict(brief_text="synthetic callback", material=[], requested=[])
         scope = digest(canon(list(source.values())))
         head, node, pr, actor = "a"*40, "PR_fixture", 1, 23
-        frozen = dict(pr=pr, node=node, head=head, scope=scope, rule={}, paths=["fixture.md"], workflow={},
+        frozen = dict(pr=pr, node=node, head=head, scope=scope, rule=owner_rule(pr), paths=["fixture.md"], workflow={},
                       actor=actor, publisher=31, start="2026-12-16T12:00:00Z",
                       expiry="2026-12-16T12:05:00Z", prior=None)
         rules = dict(scope_sha256=scope, max_age_seconds=60, required_passes=["fixture"],
@@ -732,7 +998,7 @@ class CanaryContract(unittest.TestCase):
             root = Path(scratch).resolve()
             (root / "scripts").mkdir()
             (root / ".github").mkdir()
-            for path in (*CONSUMER, "scripts/reviewer_app.py", "scripts/review_contract.py",
+            for path in (*CONSUMER, *NATIVE_ACTIONS[:4], "scripts/reviewer_app.py", "scripts/review_contract.py",
                          "scripts/native_observer_child.py"):
                 (root / path).parent.mkdir(parents=True,exist_ok=True)
                 (root / path).write_bytes((ROOT / path).read_bytes())
@@ -848,6 +1114,14 @@ WHY = 'The existing expectation may no longer hold.'
 VERIFY = 'Verify the timeout contract with the timer test.'
 
 
+def owner_rule(pr):
+    return dict(id=720,source="KleinPerkins/kp-pr-bot-canary",source_type="Repository",
+                name="Exact native canary tag protection",updated_at="2026-12-16T04:00:00.478-08:00",
+                target="tag",enforcement="active",
+                conditions=dict(ref_name=dict(include=[f"refs/tags/dev-review/native-{pr}/*"],exclude=[])),
+                bypass_actors=[],rules=[dict(type="deletion"),dict(type="update")])
+
+
 def fixture_publication(c, pr, head, base, run, observed, expected, summary_id, inline_id=None):
     web = 'https://github.com/KleinPerkins/kp-pr-bot-canary'
     state = dict(head=head,base=base,reviewed=[head],findings=[])
@@ -903,10 +1177,9 @@ class PredecessorFixture:
         self.workflow_bytes = b'{"permissions":{},"jobs":{"fixture":{"if":"${{ false }}"}}}\n'
         self.workflow = dict(id=190,repository=native.REPO,repository_id=native.RID,
                              path=".github/workflows/native-review.yml",content_sha256=self.hash(self.workflow_bytes))
-        self.rule = dict(id=720,updated_at="2026-12-16T12:00:00Z",target="tag",enforcement="active",
-                         conditions=dict(ref_name=dict(include=["refs/tags/dev-review/native-4/*"],exclude=[])),
-                         bypass_actors=[],rules=[dict(type="deletion"),dict(type="update")])
-        self.routes = {"/rulesets/720":self.rule,
+        self.rule = owner_rule(4)
+        live = {k:v for k,v in self.rule.items() if k != "bypass_actors"}
+        self.routes = {"/rulesets/720":dict(live,updated_at="2026-12-16T12:00:00.478Z"),
                        "/rulesets/28823862":dict(id=28823862,target="tag",enforcement="active",
                            updated_at=self.incumbent["portable_review_tag_ruleset_revision"],
                            conditions=dict(ref_name=dict(include=["refs/tags/dev-review/*/*"],exclude=[])),
@@ -961,8 +1234,7 @@ class PredecessorFixture:
         scope = self.hash(c.canonical(list(selection.values())))
         stamp = lambda second:f"2026-12-16T12:{minute:02d}:{second:02d}Z"
         frozen = dict(pr=4,node="PR_fixture",head=head,scope=scope,paths=["timer.py"],workflow=self.workflow,
-                      rule=dict(id=720,updated_at=self.rule["updated_at"],
-                                detail_sha256=self.hash(c.canonical(n.rule_fields(self.rule)))),
+                      rule=self.rule,
                       actor=49759187,publisher=123,start=stamp(0),expiry=stamp(30),prior=prior)
         profile = dict(schema="canary-exact-replay/v1",slot=[n.RID,4,"PR_fixture",head],
                        scope_sha256=scope,policy=self.rules)
@@ -1228,6 +1500,70 @@ class PredecessorFixture:
         print("V3 draft App: exact passing tuple, read-only; writable, ready, missing sibling and shallow refused",
               flush=True)
 
+    def incumbent_ruleset_readers(self,frozen,schedule):
+        import native_producer as producer
+        import reviewer_app as app
+
+        t,c,n = self.test,self.c,self.native
+        trusted,policy = self.active
+        policy_raw = c.canonical(policy)
+        pin = self.hash(policy_raw)
+        rows = self.draft_rows(frozen)
+        rows["/git/matching-refs/tags/dev-review/4/"] = []
+        route = "/rulesets/720"
+        live = self.routes[route]
+        token = "inert-read"
+
+        class ReachedProtectedRole(Exception):
+            pass
+
+        def page(client,path,**_):
+            t.assertEqual(client.token,token)
+            if path.startswith("/git/ref/tags/dev-review/native-4/"):
+                raise ReachedProtectedRole
+            return (deepcopy(rows[path]) if path in rows else self.read(path)),None
+
+        def git_tuple(head,base,reader_token,*,inspect):
+            t.assertEqual(reader_token,token)
+            merge = self.git("merge-base",head,base).strip().decode()
+            previous = frozen["prior"]["schedule"]["target"]["head_sha"]
+
+            def command(*args,**options):
+                if args[0] == "fetch":
+                    t.assertEqual(args,("fetch","--no-tags","--no-recurse-submodules","--depth=256",
+                                        f"https://github.com/{n.REPO}.git",base,previous))
+                    for sha in (base,previous):
+                        self.git("cat-file","-e",sha+"^{commit}")
+                    return b""
+                t.assertIn(options,({},{"no_common_base_ok":True}))
+                return self.git(*args)
+
+            return inspect(command,merge)
+
+        instance = producer.Producer.__new__(producer.Producer)
+        instance.env,instance.read = {"CI_READ_TOKEN":token},producer.Read(c,token)
+        instance.frozen,instance.trusted,instance.policy,instance.pin = frozen,trusted,policy,pin
+        instance.blob = lambda path:(self.root/path).read_bytes()
+
+        def ready_app():
+            with patch.dict(rows["/pulls/4"],draft=False):
+                app.protected_native_gate(app.API(token),4,pin,trusted,lambda:self.now,ready=True)
+
+        with patch.object(producer.Read,"page",autospec=True,side_effect=page), \
+             patch.object(app,"git_tuple",git_tuple), \
+             patch.object(app,"deliver",side_effect=AssertionError("unexpected write")):
+            t.assertEqual(instance.current(),schedule)
+            with t.assertRaises(ReachedProtectedRole):
+                ready_app()
+            for changed in (dict(live,updated_at="2026-12-16T12:00:00.479Z"),
+                            dict(live,bypass_actors=[{"actor_id":23}])):
+                with patch.dict(self.routes,{route:changed}):
+                    for check in (instance.current,ready_app):
+                        with t.assertRaisesRegex(ValueError,"live native ruleset differs"):
+                            check()
+        print("Owner revision: Producer and ready App accept redacted same-instant read; both hold revision or bypass drift",
+              flush=True)
+
     def exercise(self):
         t,c,n,s,e = self.test,self.c,self.native,self.settlement,self.e
         self.timer(4)
@@ -1275,6 +1611,7 @@ class PredecessorFixture:
             return row["record"]
         with patch.object(c,"decode_record",mock_decode):
             self.draft_entry(frozen,schedule,readers,clean_seal)
+            self.incumbent_ruleset_readers(frozen,schedule)
             sys.setprofile(trace)
             try:
                 got,sealed = exact.terminal(schedule["target"])
