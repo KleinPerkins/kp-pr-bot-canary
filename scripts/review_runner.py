@@ -335,6 +335,13 @@ def publish_signed(api, prefix, number, sequence, head, body):
             'review publication is unconfirmed')
 
 
+def require_numeric_slot(policy, number):
+    assignment = policy.get('native_exact_assignment')
+    if assignment is not None:
+        require(type(assignment) is dict and type(assignment.get('pr')) is int
+                and assignment['pr'] != number,'numeric review is unavailable for the native assignment')
+
+
 def capture(api, root, repo, name, number, routes, context, *, signing=None, expected=None, validate_route=None):
     status_log(root, stage='preflight_started')
     check = 'verify GitHub access and the PR'
@@ -343,6 +350,7 @@ def capture(api, root, repo, name, number, routes, context, *, signing=None, exp
         require(expected is None or (base, pr['head']['sha']) == expected,
                 'PR changed since broker verified protected source')
         policy = base_review_policy(repo, base)
+        require_numeric_slot(policy, number)
         keys = contract.review_keys(policy)
         require((signing is None) == (keys is None), 'use the protected review broker for signed review')
         if signing is None:
@@ -430,6 +438,7 @@ def ready(api, repo, name, number):
     current = freeze(repo, name, pr, base, [])['tuple']
     prefix = '/repos/' + name
     policy = base_review_policy(repo, base)
+    require_numeric_slot(policy, number)
     contract.choose_record(review_records(api, prefix, number, policy), current,
                            datetime.now(timezone.utc), creation.OWNER_ID,
                            keys=contract.review_keys(policy))

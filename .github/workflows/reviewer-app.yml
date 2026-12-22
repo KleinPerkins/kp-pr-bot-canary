@@ -22,7 +22,8 @@
           "options": [
             "receipt",
             "app",
-            "app-current"
+            "app-current",
+            "native-draft"
           ],
           "default": "receipt"
         },
@@ -55,14 +56,15 @@
           "with": {
             "ref": "${{ github.workflow_sha }}",
             "persist-credentials": false,
-            "sparse-checkout": "scripts/reviewer_app.py\nscripts/review_contract.py\n.github/review-enrollments.json\n",
-            "sparse-checkout-cone-mode": false
+            "sparse-checkout": "scripts/reviewer_app.py\nscripts/review_contract.py\n.github/review-enrollments.json\nscripts/native_settlement.py\nscripts/native_exact.py\nscripts/native_capture.py\nscripts/native_notice.py\nscripts/native_profile.py\nscripts/native_review_readback.py\nscripts/native_review_publication.py\nscripts/native_review_scope.py\nscripts/native_review_material.py\nscripts/native_review_diff.py\nscripts/review_evidence.py\n.github/native-exact-schedule.json\n.github/native-exact-replay.json\nscripts/native_actions.py\nscripts/native_stock_results.py\n.github/native-review.md\n.factory/skills/review-guidelines/SKILL.md\nscripts/native_supervisor.py\n.github/native-exact-resolutions.json\n",
+            "sparse-checkout-cone-mode": false,
+            "fetch-depth": 64
           }
         },
         {
           "name": "Resolve bounded PR number from event data",
           "id": "target",
-          "if": "github.event_name != 'workflow_dispatch' || inputs.mode == 'receipt'",
+          "if": "github.event_name != 'workflow_dispatch' || inputs.mode == 'receipt' || inputs.mode == 'native-draft'",
           "run": "python3 -I -B - <<'PY'\nimport json, os\nevent = json.load(open(os.environ['GITHUB_EVENT_PATH']))\nkind = os.environ['GITHUB_EVENT_NAME']\nif kind == 'issue_comment':\n    number = event['issue']['number']\nelif kind == 'workflow_run':\n    prs = event['workflow_run']['pull_requests']\n    if len(prs) != 1:\n        raise SystemExit('Exactly one PR binding required; use read-only qualification for diagnosis')\n    number = prs[0]['number']\nelse:\n    number = int(event['inputs']['pr'])\nif type(number) is not int or not 0 < number < 1000000000:\n    raise SystemExit('Invalid PR number')\nwith open(os.environ['GITHUB_OUTPUT'], 'a') as output:\n    output.write(f'pr={number}\\n')\nPY\n"
         },
         {
@@ -74,6 +76,16 @@
             "TARGET_PR": "${{ steps.target.outputs.pr }}"
           },
           "run": "python3 -I -B scripts/reviewer_app.py --pr \"$TARGET_PR\""
+        },
+        {
+          "name": "Read current native draft settlement without writes",
+          "if": "github.event_name == 'workflow_dispatch' && inputs.mode == 'native-draft'",
+          "env": {
+            "CI_READ_TOKEN": "${{ github.token }}",
+            "TRUSTED_WORKFLOW_SHA": "${{ github.workflow_sha }}",
+            "TARGET_PR": "${{ steps.target.outputs.pr }}"
+          },
+          "run": "python3 -I -B scripts/reviewer_app.py --pr \"$TARGET_PR\" --native-draft"
         },
         {
           "name": "Mint read-only repository App qualification token",

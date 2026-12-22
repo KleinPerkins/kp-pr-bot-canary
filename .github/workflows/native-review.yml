@@ -1,0 +1,170 @@
+{
+  "name": "Canary native observation",
+  "run-name": "Native observation PR ${{ github.event.issue.number }} comment ${{ github.event.comment.id }}",
+  "on": {
+    "issue_comment": {
+      "types": [
+        "created"
+      ]
+    }
+  },
+  "permissions": {
+    "contents": "read",
+    "actions": "read",
+    "checks": "read",
+    "pull-requests": "read"
+  },
+  "concurrency": {
+    "group": "canary-native-${{ github.event.issue.number }}",
+    "cancel-in-progress": false
+  },
+  "jobs": {
+    "guard": {
+      "name": "Canary original dispatch guard",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 8,
+      "steps": [
+        {
+          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "persist-credentials": false,
+            "fetch-depth": 64
+          }
+        },
+        {
+          "run": "python3 -I -B scripts/native_producer.py guard",
+          "env": {
+            "CI_READ_TOKEN": "${{ github.token }}"
+          }
+        }
+      ],
+      "if": "vars.CANARY_NATIVE_PILOT == 'true' && github.repository_id == 1297059298 && github.ref == 'refs/heads/main' && github.run_attempt == 1 && github.event.issue.pull_request && github.event.sender.id == 49759187 && github.event.comment.body == '@droid review --full'"
+    },
+    "stock": {
+      "name": "Factory publish",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 15,
+      "needs": "guard",
+      "steps": [
+        {
+          "name": "Prepare fresh stock result paths",
+          "run": "mkdir -m 700 -- \"$RUNNER_TEMP/canary-stock-results\""
+        },
+        {
+          "name": "Publish from the exact stock action",
+          "uses": "Factory-AI/droid-action@035954f0d86a72304d87a75a8625aa34699e1274",
+          "with": {
+            "factory_api_key": "${{ secrets.FACTORY_API_KEY }}",
+            "automatic_review": "false",
+            "automatic_security_review": "false",
+            "ci_steward": "false",
+            "auto_fix": "false",
+            "include_suggestions": "false",
+            "use_sticky_comment": "true",
+            "retry_mode": "off",
+            "review_candidates_path": "${{ runner.temp }}/canary-stock-results/review_candidates.json",
+            "review_validated_path": "${{ runner.temp }}/canary-stock-results/review_validated.json",
+            "review_badges": "text",
+            "include_agent_prompts": "false",
+            "review_category_chips": "false",
+            "review_summary": "comment",
+            "review_summary_sections": "verdict,findings,details"
+          }
+        },
+        {
+          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "persist-credentials": false,
+            "fetch-depth": 64,
+            "path": "canary-stock-observer"
+          }
+        },
+        {
+          "name": "Observe stock pass results",
+          "working-directory": "canary-stock-observer",
+          "run": "python3 -I -B scripts/native_producer.py stock",
+          "env": {
+            "CI_READ_TOKEN": "${{ github.token }}"
+          }
+        }
+      ]
+    },
+    "supervisor": {
+      "name": "Canary post-step supervisor",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 8,
+      "steps": [
+        {
+          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "persist-credentials": false,
+            "fetch-depth": 64
+          }
+        },
+        {
+          "run": "python3 -I -B scripts/native_producer.py collect",
+          "env": {
+            "CI_READ_TOKEN": "${{ github.token }}"
+          },
+          "id": "observe"
+        }
+      ],
+      "needs": "stock",
+      "outputs": {
+        "wire": "${{ steps.observe.outputs.wire }}"
+      }
+    },
+    "carrier": {
+      "name": "Canary post-step observer",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 8,
+      "steps": [
+        {
+          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "persist-credentials": false,
+            "fetch-depth": 64
+          }
+        },
+        {
+          "run": "python3 -I -B scripts/native_producer.py carrier",
+          "env": {
+            "CI_READ_TOKEN": "${{ github.token }}",
+            "OBSERVER_WIRE": "${{ needs.supervisor.outputs.wire }}"
+          }
+        }
+      ],
+      "needs": "supervisor"
+    },
+    "retain": {
+      "name": "Canary retained public inputs",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 8,
+      "steps": [
+        {
+          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "persist-credentials": false,
+            "fetch-depth": 64
+          }
+        },
+        {
+          "run": "python3 -I -B scripts/native_producer.py retain",
+          "env": {
+            "CI_READ_TOKEN": "${{ github.token }}",
+            "OBSERVER_WIRE": "${{ needs.supervisor.outputs.wire }}"
+          }
+        }
+      ],
+      "needs": [
+        "supervisor",
+        "carrier"
+      ]
+    }
+  }
+}

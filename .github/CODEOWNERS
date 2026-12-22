@@ -15,6 +15,7 @@
 # END kleinperkins runnerless PR automation v3
 
 # Successor CI and trusted local-review source ownership
+/.factory/skills/review-guidelines/SKILL.md @KleinPerkins
 /scripts/** @KleinPerkins
 /tests/** @KleinPerkins
 /docs/** @KleinPerkins
