@@ -602,6 +602,11 @@ class CanaryContract(unittest.TestCase):
                 policy_path.write_bytes(c.canonical(dict(policy,**params) |
                                                         {"native_exact_assignment":entry} | changes))
 
+            def scoped(row):
+                changed = n.digest(c.canonical([row[k] for k in inputs]))
+                return dict(schedule=dict(frozen,scope=changed),observation=dict(observer,scope_inputs=row),
+                            projection=dict(replay,scope_sha256=changed,policy=dict(replay["policy"],scope_sha256=changed)))
+
             install()
             self.assertEqual(check(),base)
             for label,reason,changes in (
@@ -615,10 +620,64 @@ class CanaryContract(unittest.TestCase):
                 ("bad observer pin","native policy pin differs",{"native_exact_observer_sha256":"0"*64}),
                 ("changed scope","native configured scope differs",{"observation":dict(observer,scope_inputs=dict(inputs,material=["other"]))}),
                 ("no validator","both passes",{"projection":dict(replay,policy=dict(replay["policy"],required_passes=["candidates"]))}),
+                ("ordinary policy","missing ordinary review policy",{"portable_review":"v1"}),
+                ("old notice","unexpected native policy",{"native_exact_notice_version":2}),
+                ("float notice","unexpected native policy",{"native_exact_notice_version":3.0}),
+                ("disabled","unexpected native policy",{"enabled":False}),
+                ("policy schema","unexpected native policy",{"schema":"other"}),
+                ("policy repository","unexpected native policy",{"repository_id":1}),
+                ("float policy repository","unexpected native policy",{"repository_id":float(n.RID)}),
+                ("policy name","unexpected native policy",{"repository_names":["elsewhere/canary"]}),
+                ("evaluator pin","unbound native evaluator",{"native_exact_evaluator_sha256":"0"*64}),
+                ("settlement pin","unbound native evaluator",{"native_exact_settlement_sha256":"0"*64}),
+                ("extra assignment field","no qualified pinned native assignment",{"assignment":{"second_pr":43}}),
+                ("float repository","no qualified pinned native assignment",{"assignment":{"repository_id":float(n.RID)}}),
+                ("float schedule PR","not closed canonical assignment",{"schedule":dict(frozen,pr=float(pr))}),
+                ("extra schedule field","invalid one-PR native schedule",{"schedule":dict(frozen,second_pr=43)}),
+                ("other actor","invalid one-PR native schedule",{"schedule":dict(frozen,actor=1)}),
+                ("float publisher","invalid one-PR native schedule",{"schedule":dict(frozen,publisher=123.0)}),
+                ("no publisher","invalid one-PR native schedule",{"schedule":dict(frozen,publisher=0)}),
+                ("owner publisher","invalid one-PR native schedule",{"schedule":dict(frozen,publisher=producer.OWNER)}),
+                ("bad node","invalid one-PR native schedule",{"schedule":dict(frozen,node="fixture"),
+                                                               "projection":dict(replay,slot=[n.RID,pr,"fixture",head])}),
+                ("empty window","invalid one-PR native schedule",{"schedule":dict(frozen,expiry=frozen["start"])}),
+                ("extra observer field","invalid native observer profile",{"observation":dict(observer,extra=1)}),
+                ("bad base timer","invalid native observer profile",{"observation":dict(observer,base_timer_sha="b")}),
+                ("other child","invalid native observer profile",{"observation":dict(observer,child_sha256="0"*64)}),
+                ("other expectation","invalid native observer profile",{"observation":dict(observer,test_sha="0"*40)}),
+                ("wrong workflow","wrong native workflow path",{"schedule":dict(frozen,workflow=observer["before_workflow"])}),
+                ("other workflow bytes","protected workflow content differs",{"schedule":dict(frozen,workflow=dict(
+                    frozen["workflow"],content_sha256="0"*64))}),
+                ("extra scope field","native configured scope differs",scoped(dict(inputs,extra=1))),
+                ("no brief","native configured scope differs",scoped(dict(inputs,brief_text=None))),
+                ("unlisted material","native configured scope differs",scoped(dict(inputs,material={}))),
+                ("oversized input","native input outside byte bound",scoped(dict(inputs,brief_text="x"*30000))),
+                ("extra replay field","native replay slot",{"projection":dict(replay,extra=1)}),
+                ("replay schema","native replay slot",{"projection":dict(replay,schema="other")}),
+                ("replay scope","native replay slot",{"projection":dict(replay,scope_sha256="0"*64)}),
+                ("replay policy scope","assigned scope",{"projection":dict(replay,policy=dict(replay["policy"],scope_sha256="0"*64))}),
+                ("no review age","invalid protected policy",{"projection":dict(replay,policy=dict(replay["policy"],max_age_seconds=0))}),
+                ("resolution pin without prior","prior assignment disagree",{"native_exact_resolutions_sha256":"0"*64}),
             ):
                 with self.subTest(label=label),self.assertRaisesRegex((AssertionError,ValueError),reason):
                     install(**changes)
                     check()
+            exact,oversized = c.canonical(frozen),c.canonical(dict(frozen,node="x"*30000))
+            for data,number,reason in ((exact,pr+1,"no qualified pinned"),(exact,float(pr),"no qualified pinned"),
+                                       (oversized,pr,"schedule bytes do not match")):
+                entry = dict(pr=number,repository_id=n.RID,state="assigned",schedule_sha256=n.digest(data))
+                with self.subTest(enrolled=number,size=len(data)),self.assertRaisesRegex(ValueError,reason):
+                    n.load_schedule(c,{"native_exact_assignment":entry},lambda _:data,pr)
+            install()
+            (root/producer.PROFILE).chmod(0o755)
+            with self.assertRaisesRegex(AssertionError,"executable native input"):
+                check()
+            (root/producer.PROFILE).chmod(0o644)
+            spaced = c.canonical(observer)+b" "
+            install(native_exact_observer_sha256=n.digest(spaced))
+            (root/producer.PROFILE).write_bytes(spaced)
+            with self.assertRaisesRegex(AssertionError,"native policy pin differs"):
+                check()
             prior_target = dict(repository=n.REPO,repository_id=n.RID,pr=pr,pr_node_id=node,
                                 head_sha="d"*40,base_sha="e"*40,merge_base_sha="f"*40,
                                 diff_sha256="1"*64,policy_sha256="2"*64)
@@ -636,6 +695,28 @@ class CanaryContract(unittest.TestCase):
                     target=dict(prior_target,pr=pr+1)))),**pin)
             with self.assertRaisesRegex(AssertionError,"same PR on a different head"):
                 check()
+            past = prior["schedule"]
+            for label,reason,designated,resolution_changes in (
+                ("extra designation","invalid native predecessor",dict(prior,extra=1),{}),
+                ("bad terminal","invalid native predecessor",dict(prior,terminal_sha256="3"),{"prior":"3"}),
+                ("extra prior field","invalid first native",dict(prior,schedule=dict(past,extra=1)),{}),
+                ("second predecessor","invalid first native",dict(prior,schedule=dict(past,prior={})),{}),
+                ("same head","different head",dict(prior,schedule=dict(past,target=dict(prior_target,head_sha=head))),{}),
+                ("prior owner rule","no exact owner-verified",dict(prior,schedule=dict(past,rule={})),{}),
+                ("extra resolution field","native resolution differs",prior,{"extra":1}),
+                ("other resolved head","native resolution differs",prior,{"head":"d"*40}),
+                ("other resolved prior","native resolution differs",prior,{"prior":"4"*64}),
+                ("unlisted resolutions","native resolution differs",prior,{"resolutions":{"timeout":1}}),
+                ("no resolutions","native resolution differs",prior,{"resolutions":[]}),
+                ("nine resolutions","native resolution differs",prior,{"resolutions":[{}]*9}),
+                ("resolution without prior","prior assignment disagree",None,{}),
+            ):
+                with self.subTest(label=label),self.assertRaisesRegex((AssertionError,ValueError),reason):
+                    data = c.canonical(dict(c.parse(resolved),**resolution_changes))
+                    resolution.write_bytes(data)
+                    install(schedule=dict(frozen,prior=designated),
+                            **({} if designated is None else {"native_exact_resolutions_sha256":n.digest(data)}))
+                    check()
             resolution.unlink()
             install()
             with (root/n.SCHEDULE_PATH).open("ab") as stream:
@@ -645,6 +726,16 @@ class CanaryContract(unittest.TestCase):
             policy_path.write_bytes(base)
             with self.assertRaisesRegex(AssertionError,"native inputs without a protected assignment"):
                 check()
+            stray = [root/path for path in (n.SCHEDULE_PATH,producer.PROFILE,settlement.REPLAY_PROFILE)]
+            for path in stray:
+                path.unlink()
+            self.assertEqual(check(),base)
+            for path in (*stray,resolution):
+                with self.subTest(stray=path.name):
+                    path.write_bytes(b"{}")
+                    with self.assertRaisesRegex(AssertionError,"native inputs without a protected assignment"):
+                        check()
+                    path.unlink()
 
     def test_live_native_rule_requires_exact_owner_proof_and_current_revision(self):
         with patch.dict(sys.modules), patch.object(sys,"path",[str(ROOT/"scripts"),*sys.path]):
@@ -668,7 +759,7 @@ class CanaryContract(unittest.TestCase):
         read["/rulesets/720"] = redacted
         n.check_rules(c,read.__getitem__,incumbent,schedule)
         for label,changed in (
-            ("missing rule",{}), ("old revision",dict(redacted,updated_at="2026-12-16T12:00:00.477Z")),
+            ("missing rule",{}), ("live not an object",None), ("old revision",dict(redacted,updated_at="2026-12-16T12:00:00.477Z")),
             ("new revision",dict(redacted,updated_at="2026-12-16T12:00:00.479Z")),
             ("truncated revision",dict(redacted,updated_at="2026-12-16T12:00:00Z")),
             ("no zone",dict(redacted,updated_at="2026-12-16T12:00:00.478")),
@@ -690,13 +781,32 @@ class CanaryContract(unittest.TestCase):
                 n.check_rules(c,read.__getitem__,incumbent,schedule)
         for wrong in (None, redacted, dict(proof,bypass_actors=[{"actor_id":23}]),
                       dict(proof,updated_at=None), dict(proof,history_version=123),
-                      dict(proof,id=28823862), dict(proof,conditions=owner_rule(pr+1)["conditions"])):
+                      dict(proof,id=28823862), dict(proof,conditions=owner_rule(pr+1)["conditions"]),
+                      dict(proof,bypass_actors=None), dict(proof,id=720.0), dict(proof,id=0),
+                      dict(proof,source="elsewhere/canary"), dict(proof,source_type="Organization"),
+                      dict(proof,name=" "), dict(proof,name="n"*256), dict(proof,target="branch"),
+                      dict(proof,enforcement="disabled"), dict(proof,rules=[*proof["rules"],dict(type="creation")]),
+                      dict(proof,rules=[dict(type="update")]*2), dict(proof,rules=[dict(type="deletion")]*2)):
             with self.subTest(proof=wrong),self.assertRaises(ValueError):
                 n.check_rules(c,lambda _:self.fail("unqualified proof must hold before hosted reads"),incumbent,
                               dict(schedule,rule=wrong))
-        with self.assertRaisesRegex(ValueError,"repository differs"):
-            n.check_rules(c,lambda _:self.fail("wrong repository must hold before hosted reads"),incumbent,
-                          dict(schedule,target=dict(schedule["target"],repository_id=1)))
+        with self.assertRaisesRegex(ValueError,"no exact owner-verified"):
+            n.owner_rule_proof(c,owner_rule(0),0)
+        with self.subTest(number=float(pr)),self.assertRaisesRegex(ValueError,"no exact owner-verified"):
+            n.owner_rule_proof(c,owner_rule(float(pr)),float(pr))
+        for wrong in (dict(repository_id=1), dict(repository_id=float(n.RID)), dict(repository="elsewhere/canary")):
+            with self.subTest(target=wrong),self.assertRaisesRegex(ValueError,"repository differs"):
+                n.check_rules(c,lambda _:self.fail("wrong repository must hold before hosted reads"),incumbent,
+                              dict(schedule,target=dict(schedule["target"],**wrong)))
+
+        for label,change in (("incumbent ruleset",{"portable_review_tag_ruleset":999}),
+                             ("incumbent writer",{"portable_review_tag_writer":1}),
+                             ("two review keys",{"portable_review_signers":dict(
+                                 incumbent["portable_review_signers"],
+                                 other=next(iter(incumbent["portable_review_signers"].values())))})):
+            with self.subTest(policy=label),self.assertRaisesRegex(ValueError,"unqualified incumbent writer policy"):
+                routes = {"/rulesets/28823862":writer,"/rulesets/999":dict(writer,id=999),"/rulesets/720":redacted}
+                n.check_rules(c,routes.__getitem__,dict(incumbent,**change),schedule)
 
     def test_observe_stock_result_files_projects_only_complete_pairs(self):
         with patch.dict(sys.modules), patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
