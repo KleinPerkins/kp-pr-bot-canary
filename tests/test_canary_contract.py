@@ -199,6 +199,8 @@ def check_native_enrollment(root, c, n, producer, settlement):
     require(type(policy) is dict and policy.get("portable_review") == "v2", "missing ordinary review policy")
     keys = {k for k in policy if k.startswith("native_exact_")}
     if not keys:
+        # This path reads only local files. That Producer and App also refuse an unassigned policy before any
+        # hosted read is asserted in test_unassigned_policy_holds_native_producer_and_app_before_hosted_reads.
         require(not any(os.path.lexists(root / path) for path in files | {resolution}),
                 "native inputs without a protected assignment")
         return policy_raw
@@ -208,6 +210,8 @@ def check_native_enrollment(root, c, n, producer, settlement):
             resolution:"native_exact_resolutions_sha256"}
     required = {"native_exact_notice_version","native_exact_assignment","native_exact_settlement_sha256",
                 "native_exact_evaluator_sha256",pins[producer.PROFILE],pins[settlement.REPLAY_PROFILE]}
+    # The native_exact_ keys are a closed set, so a second assignment slot is rejected by design. The "second slot"
+    # case in test_exact_native_enrollment_is_a_single_closed_slot asserts it.
     require(keys in (required,required | {pins[resolution]}) and type(policy["native_exact_notice_version"]) is int
             and policy["native_exact_notice_version"] == 3 and policy.get("enabled") is True
             and policy.get("schema") == "g1-review-enrollments/v1" and type(policy.get("repository_id")) is int
@@ -749,6 +753,10 @@ class CanaryContract(unittest.TestCase):
                       updated_at=incumbent["portable_review_tag_ruleset_revision"],
                       conditions=dict(ref_name=dict(include=["refs/tags/dev-review/*/*"],exclude=[])),
                       rules=[dict(type=k) for k in ("creation","update","deletion")])
+        # In scripts/native_exact.py, owner_rule_proof requires bypass_actors to be exactly [], and verify_owner_rule
+        # applies that to the stored proof: omission, null and non-empty are refused (the `wrong` proofs below).
+        # check_rules accepts a live read that omits the field only alongside that proof and matching public fields
+        # and updated_at; a visible value other than [] is refused (the "bypass visible" cases).
         redacted = {k:v for k,v in proof.items() if k != "bypass_actors"}
         redacted["updated_at"] = "2026-12-16T12:00:00.478Z"
         schedule = dict(rule=proof,target=dict(repository=n.REPO,repository_id=n.RID,pr=pr))
