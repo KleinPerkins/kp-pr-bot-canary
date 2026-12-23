@@ -486,6 +486,33 @@ class NativeTrialRound(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no explicit clean assessment'):
             world.capture(100)
 
+    def test_contradictory_verdict_with_only_p3_is_refused(self):
+        world = self.world
+        world.request_review(100)
+        row, body = finding(world.head, severity='P3')
+        advisory = '### 🟡 Changes recommended'
+        world.publish(100, [row], [(901, body)], advisory, '**1 open finding** · `P3: 1`')
+        current = {'pr': NUMBER, 'head_sha': world.head, 'base_sha': BASE, 'merge_base_sha': BASE}
+        published = gate.publication(world.read, current, 100, BOT['id'])
+        original = published['summary']['body']
+        for verdict in ('### 🔴 Blocking issues found', '### 🟢 Looks good to merge'):
+            with self.subTest(verdict=verdict):
+                published['summary']['body'] = original.replace(advisory, verdict)
+                with self.assertRaisesRegex(ValueError, 'Factory verdict contradicts its findings'):
+                    gate.parse_publication(published, current)
+
+    def test_advisory_p3_passes_and_stays_in_the_receipt(self):
+        world = self.world
+        world.head = FIXED
+        row, body = finding(world.head, severity='P3')
+        world.round(100, lambda run: world.publish(run, [row], [(901, body)],
+                                                     '### 🟡 Changes recommended', '**1 open finding** · `P3: 1`'))
+        result = world.sign()
+        self.assertEqual((result['verdict'], result['findings']), ('pass', 1))
+        receipt = world.admit()['receipt']
+        self.assertEqual([row['severity'] for row in receipt['report']['findings']], ['P3'])
+        self.assertEqual([row['severity'] for row in receipt['p3']], ['P3'])
+
     def test_publication_changed_after_the_run_is_refused(self):
         world = self.world
         world.round(100, world.blocked)

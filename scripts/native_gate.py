@@ -43,7 +43,8 @@ SUMMARY = '<!-- droid-review-summary:v1 -->'
 COMPLETION = re.compile(r'<!-- droid-review-completed:v1 head=([0-9a-f]{40}) run=([1-9][0-9]*) attempt=1 -->')
 INLINE_OWNER = '<!-- factory-pr-inline-comment: run-type=droid-review -->'
 CLEAN = '### 🟢 Looks good to merge'
-VERDICTS = ('### 🟡 Changes recommended', '### 🔴 Blocking issues found')
+ADVISORY = '### 🟡 Changes recommended'
+VERDICTS = (ADVISORY, '### 🔴 Blocking issues found')
 INSTALLED = ('native_gate.py', 'protected_native_signing.py', 'review_contract.py', 'reviewer_app.py',
              'review_broker.py', 'review_runner.py', 'create_review_pr.py', 'local_review.py')
 
@@ -287,7 +288,9 @@ def parse_publication(value, current):
     require([line for line in text if line == CLEAN or line in VERDICTS] == [verdict], 'Factory verdict is unclear')
     if contract.blockers({'findings': findings}):
         require(verdict in VERDICTS, 'Factory verdict contradicts its findings')
-    elif not findings:
+    elif findings:
+        require(verdict == ADVISORY, 'Factory verdict contradicts its findings')
+    else:
         lead = f'No issues found in `{head[:7]}`.'
         require(verdict == CLEAN and (text[3] == lead or text[3].startswith(lead + ' ')),
                 'no explicit clean assessment for this head')
