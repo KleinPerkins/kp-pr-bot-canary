@@ -1,2 +1,2 @@
 # The documented timeout is five seconds.
-limit = 3
+limit = 5
