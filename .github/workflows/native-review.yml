@@ -56,6 +56,14 @@
       },
       "steps": [
         {
+          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "persist-credentials": false,
+            "fetch-depth": 1
+          }
+        },
+        {
           "name": "Prepare fresh stock result paths",
           "run": "mkdir -m 700 -- \"$RUNNER_TEMP/canary-stock-results\""
         },
