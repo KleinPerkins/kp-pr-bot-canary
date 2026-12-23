@@ -401,6 +401,9 @@ class CanaryContract(unittest.TestCase):
         self.assertEqual(stock["permissions"],dict(permissions,**{"id-token":"write"}))
         self.assertEqual((stock["name"],stock["needs"],stock["runs-on"],stock["timeout-minutes"]),
                          ("Factory publish","guard","ubuntu-24.04",15))
+        stock_checkout = dict(checkout, **{"with": dict(checkout["with"], **{"fetch-depth": 1})})
+        self.assertEqual(stock["steps"][0], stock_checkout,
+                         "Factory Prepare needs a protected Git working tree in the stock job")
         fresh = {"name":"Prepare fresh stock result paths",
                  "run":'mkdir -m 700 -- "$RUNNER_TEMP/canary-stock-results"'}
         post_checkout = dict(checkout)
@@ -408,7 +411,7 @@ class CanaryContract(unittest.TestCase):
         collector = {"name":"Retain the Factory publication and pass results",
                      "working-directory":"canary-stock-observer",
                      "run":"python3 -I -B scripts/native_gate.py capture","env":{"CI_READ_TOKEN":"${{ github.token }}"}}
-        self.assertEqual(stock["steps"],[fresh,{"name":"Publish from the exact stock action",
+        self.assertEqual(stock["steps"][1:],[fresh,{"name":"Publish from the exact stock action",
             "uses":"Factory-AI/droid-action@035954f0d86a72304d87a75a8625aa34699e1274",
             "with":{"factory_api_key":"${{ secrets.FACTORY_API_KEY }}","automatic_review":"false",
                     "automatic_security_review":"false","ci_steward":"false","auto_fix":"false",
