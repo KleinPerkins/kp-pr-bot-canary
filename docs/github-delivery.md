@@ -267,49 +267,48 @@ no PR, control, enrollment, approval or auto-merge mutation occurs. Verify clean
 before continuing. Mode `receipt` with a PR number is the separate ordinary
 CI-token-only receipt snapshot used after both routes join at step 6.
 
-### Dormant stock native evidence source
+### Factory-reviewed trial PR
 
-The native evaluator package is copied byte-for-byte from
-[Dev release 74f2806d](https://github.com/KleinPerkins/dev/commit/74f2806d3f6bfb273e96e75488b831c34f166645).
-Its inactive manifest SHA-256 is
-`35c932f13e9bf2f3a3b2d21926c4962b3318f12f266613a5307f1a4a6ba1c3df`;
-the protected six-callable closure is
-`e9882f8ad6b5104c955abd391843a6db8d79f3f32e5fef9bf9bda4bdcfa15740`.
+`native_trial` in `.github/review-enrollments.json` assigns one same-repository
+branch, `trial/native-timer`, to stock Factory review. That PR changes only
+`timer.py`. The App accepts no other review route for it. Every other PR keeps
+the ordinary signed review. Wider activation is not authorized.
+
+One round per head, while the PR is a draft:
+
+1. The owner comments `@droid review --full`. With the pilot variable on, the
+   guard on main refuses a second run for a head, a rerun attempt, or a request
+   while the previous Factory review is unsigned.
+2. `Factory publish` runs the pinned stock action, then retains the digest of
+   its publication and the completion of both review passes.
+3. On the signer host, the owner runs
+   `native_gate.py sign --pr N --key-id ID --key PATH --app-id ID
+   --installation-id ID --app-key PATH` as the signer's service user, within 24
+   hours of the request. It reads GitHub independently, retains the publication
+   under `dev-review/N-publication/`, and appends the record to the ordinary
+   signed history. The installed source must equal protected main.
+
+A blocker on `timer.py` clears only when the changed head holds the exact
+five-second fixture and its test is unchanged. Factory marking it resolved is
+not enough. After a passing round, use the ordinary `ready` command. The App
+repeats the readback within the same 24 hours, then applies the usual CI and
+control gates. If a round cannot be signed, close the PR and open a new one.
+
+The pass results come from the job that ran the review model, so they are not
+proof against a compromised runner. The trial PR is owner-authored and inert.
 The stock base guideline must equal `.github/native-review.md` byte-for-byte.
 
-The dormant producer reads both supported result files in the original stock
-job and retains only their bounded public metadata. Its supervisor, carrier and
-retained-input reader bind the exact original assignment, run, step, publication
-bytes and checks. Configured scope comes from the protected observer profile's
-`scope_inputs`, bound to the canonical assignment scope, not from stock prose.
-Neither a green job nor missing, skipped or stale phase evidence means clean.
-Changed-head clean requires the original retained blocker, exact stock history
-and an independently verified explicit resolution.
+### Unused native custody source
 
-This setup adds no native assignment or enrollment. Only `Factory publish`,
-which depends on the native guard, has `id-token: write` for the pinned stock
-action's existing Factory App exchange. The workflow still requires its separate
-pilot flag and protected positive assignment. Ordinary signed review, fresh
-post-ready CI, App-only delivery and native activation remain separate gates.
-Do not install a live profile or key as part of delivering this dormant source.
-
-For a later authorized one-PR assignment, obtain the exact ruleset's current
-repository GET through the incumbent authenticated owner route. Verify it is the
-direct active tag rule for `refs/tags/dev-review/native-<PR>/*`, with only update
-and deletion restrictions and an explicitly present `bypass_actors: []`.
-Store its `native_exact.owner_rule_proof` projection in the protected schedule's
-`rule` field, including GitHub's live `updated_at`. The existing assignment
-pins the whole canonical schedule. Do not use a history timestamp, an omitted
-bypass list, or redacted readback as the owner source. Keep owner credentials
-out of the workflow and the schedule.
-
-The Producer and Reviewer App reread the exact live rule using their existing
-read access. The visible configuration and same `updated_at` instant must
-match, even if the timestamps use different offsets. If the live response
-shows bypass actors, it must show exactly `[]`. If it omits the field, the
-protected owner observation is the evidence, not the omission. The accepted
-check does not establish unseen historical edits to the hidden bypass list.
-Missing proof or detectable drift holds the assignment.
+The native evaluator package, copied byte-for-byte from
+[Dev release 74f2806d](https://github.com/KleinPerkins/dev/commit/74f2806d3f6bfb273e96e75488b831c34f166645)
+(inactive manifest SHA-256
+`35c932f13e9bf2f3a3b2d21926c4962b3318f12f266613a5307f1a4a6ba1c3df`,
+protected six-callable closure
+`e9882f8ad6b5104c955abd391843a6db8d79f3f32e5fef9bf9bda4bdcfa15740`),
+and the custody producer, supervisor, holder and settlement modules stay in the
+repository. No workflow job or policy assignment uses them for the trial.
+`native-observer.yml` remains dispatch-only behind the pilot variable.
 
 After the accepted successor-control cutover, use explicit dispatch mode
 `app-current` for subsequent read-only App qualification. It selects

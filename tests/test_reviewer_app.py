@@ -706,6 +706,8 @@ with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
             'sparse-checkout':(
                 'scripts/reviewer_app.py\n'
                 'scripts/review_contract.py\n'
+                'scripts/protected_native_signing.py\n'
+                'scripts/native_gate.py\n'
                 '.github/review-enrollments.json\n'
                 'scripts/native_settlement.py\n'
                 'scripts/native_exact.py\n'

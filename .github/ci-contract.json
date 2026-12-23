@@ -27,7 +27,8 @@
     ],
     "app-gate": [
       "tests/test_reviewer_app.py",
-      "tests/test_portable_review.py"
+      "tests/test_portable_review.py",
+      "tests/test_native_gate.py"
     ]
   },
   "protected_paths": [
@@ -86,7 +87,9 @@
     ".github/workflows/native-observer.yml",
     ".github/workflows/native-review.yml",
     "timer.py",
-    "test_timer.py"
+    "test_timer.py",
+    "scripts/native_gate.py",
+    "tests/test_native_gate.py"
   ],
   "legacy": {
     "mode": "historical-until-control-cutover",

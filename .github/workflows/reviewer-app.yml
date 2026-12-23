@@ -56,7 +56,7 @@
           "with": {
             "ref": "${{ github.workflow_sha }}",
             "persist-credentials": false,
-            "sparse-checkout": "scripts/reviewer_app.py\nscripts/review_contract.py\n.github/review-enrollments.json\nscripts/native_settlement.py\nscripts/native_exact.py\nscripts/native_capture.py\nscripts/native_notice.py\nscripts/native_profile.py\nscripts/native_review_readback.py\nscripts/native_review_publication.py\nscripts/native_review_scope.py\nscripts/native_review_material.py\nscripts/native_review_diff.py\nscripts/review_evidence.py\n.github/native-exact-schedule.json\n.github/native-exact-replay.json\nscripts/native_actions.py\nscripts/native_stock_results.py\n.github/native-review.md\n.factory/skills/review-guidelines/SKILL.md\nscripts/native_supervisor.py\n.github/native-exact-resolutions.json\n",
+            "sparse-checkout": "scripts/reviewer_app.py\nscripts/review_contract.py\nscripts/protected_native_signing.py\nscripts/native_gate.py\n.github/review-enrollments.json\nscripts/native_settlement.py\nscripts/native_exact.py\nscripts/native_capture.py\nscripts/native_notice.py\nscripts/native_profile.py\nscripts/native_review_readback.py\nscripts/native_review_publication.py\nscripts/native_review_scope.py\nscripts/native_review_material.py\nscripts/native_review_diff.py\nscripts/review_evidence.py\n.github/native-exact-schedule.json\n.github/native-exact-replay.json\nscripts/native_actions.py\nscripts/native_stock_results.py\n.github/native-review.md\n.factory/skills/review-guidelines/SKILL.md\nscripts/native_supervisor.py\n.github/native-exact-resolutions.json\n",
             "sparse-checkout-cone-mode": false,
             "fetch-depth": 64
           }

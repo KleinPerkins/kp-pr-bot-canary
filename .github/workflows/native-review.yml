@@ -33,7 +33,7 @@
           }
         },
         {
-          "run": "python3 -I -B scripts/native_producer.py guard",
+          "run": "python3 -I -B scripts/native_gate.py guard",
           "env": {
             "CI_READ_TOKEN": "${{ github.token }}"
           }
@@ -43,6 +43,7 @@
     },
     "stock": {
       "name": "Factory publish",
+      "if": "github.run_attempt == 1",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 15,
       "needs": "guard",
@@ -89,88 +90,13 @@
           }
         },
         {
-          "name": "Observe stock pass results",
+          "name": "Retain the Factory publication and pass results",
           "working-directory": "canary-stock-observer",
-          "run": "python3 -I -B scripts/native_producer.py stock",
+          "run": "python3 -I -B scripts/native_gate.py capture",
           "env": {
             "CI_READ_TOKEN": "${{ github.token }}"
           }
         }
-      ]
-    },
-    "supervisor": {
-      "name": "Canary post-step supervisor",
-      "runs-on": "ubuntu-24.04",
-      "timeout-minutes": 8,
-      "steps": [
-        {
-          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "with": {
-            "ref": "${{ github.workflow_sha }}",
-            "persist-credentials": false,
-            "fetch-depth": 64
-          }
-        },
-        {
-          "run": "python3 -I -B scripts/native_producer.py collect",
-          "env": {
-            "CI_READ_TOKEN": "${{ github.token }}"
-          },
-          "id": "observe"
-        }
-      ],
-      "needs": "stock",
-      "outputs": {
-        "wire": "${{ steps.observe.outputs.wire }}"
-      }
-    },
-    "carrier": {
-      "name": "Canary post-step observer",
-      "runs-on": "ubuntu-24.04",
-      "timeout-minutes": 8,
-      "steps": [
-        {
-          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "with": {
-            "ref": "${{ github.workflow_sha }}",
-            "persist-credentials": false,
-            "fetch-depth": 64
-          }
-        },
-        {
-          "run": "python3 -I -B scripts/native_producer.py carrier",
-          "env": {
-            "CI_READ_TOKEN": "${{ github.token }}",
-            "OBSERVER_WIRE": "${{ needs.supervisor.outputs.wire }}"
-          }
-        }
-      ],
-      "needs": "supervisor"
-    },
-    "retain": {
-      "name": "Canary retained public inputs",
-      "runs-on": "ubuntu-24.04",
-      "timeout-minutes": 8,
-      "steps": [
-        {
-          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-          "with": {
-            "ref": "${{ github.workflow_sha }}",
-            "persist-credentials": false,
-            "fetch-depth": 64
-          }
-        },
-        {
-          "run": "python3 -I -B scripts/native_producer.py retain",
-          "env": {
-            "CI_READ_TOKEN": "${{ github.token }}",
-            "OBSERVER_WIRE": "${{ needs.supervisor.outputs.wire }}"
-          }
-        }
-      ],
-      "needs": [
-        "supervisor",
-        "carrier"
       ]
     }
   }
