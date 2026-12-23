@@ -20,7 +20,23 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-SHARDS = {'contract': ['tests/test_canary_contract.py'], 'ci-negative': ['tests/test_ci.py'], 'local-review': ['tests/test_local_review.py', 'tests/test_create_review_pr.py'], 'app-gate': ['tests/test_reviewer_app.py', 'tests/test_portable_review.py']}
+SHARDS = {
+    'contract': [
+        'tests/test_canary_contract.py',
+    ],
+    'ci-negative': [
+        'tests/test_ci.py',
+    ],
+    'local-review': [
+        'tests/test_local_review.py',
+        'tests/test_create_review_pr.py',
+    ],
+    'app-gate': [
+        'tests/test_reviewer_app.py',
+        'tests/test_portable_review.py',
+        'tests/test_native_gate.py',
+    ],
+}
 CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 PR_ENV = {"CI_HEAD_SHA": "${{ github.event.pull_request.head.sha }}",
           "CI_BASE_SHA": "${{ github.event.pull_request.base.sha }}"}
@@ -29,7 +45,8 @@ OPTIONAL_CODE = {"scripts/local_review.py", "tests/test_local_review.py", "scrip
 PORTABLE = ['scripts/review_contract.py', 'scripts/review_broker.py', 'scripts/review_runner.py', 'scripts/review_followups.py', 'tests/test_portable_review.py', '.github/workflows/review-followups.yml']
 NATIVE_SIGNING = ['scripts/protected_native_signing.py', 'tests/test_protected_native_signing.py']
 NATIVE_SIGNING_CASES = 11
-OPTIONAL_CODE.update(path for path in PORTABLE + NATIVE_SIGNING if path.endswith(".py"))
+NATIVE_TRIAL = ['scripts/native_gate.py', 'tests/test_native_gate.py']
+OPTIONAL_CODE.update(path for path in PORTABLE + NATIVE_SIGNING + NATIVE_TRIAL if path.endswith(".py"))
 NATIVE_INPUTS = {
     "scripts/native_consume_guard.py": "f1003d6f648f6c447e1dd9e7a6ace8c7a95f32c5d129f62b63d6d0705db36c66",
     "scripts/native_observer_child.py": "03bec1e7fb055776cd7b891340ec29d4c32effab8c7e1c3f18cc9a1b0896335a",
@@ -96,7 +113,7 @@ def check_policy(root: Path) -> None:
                                                "scripts/create_review_pr.py", "tests/test_create_review_pr.py",
                                                "docs/pr-creation.md"] + PORTABLE + NATIVE_SIGNING
             + list(NATIVE_INPUTS) + list(CONSUMER) + list(NATIVE_ACTIONS)
-            + list(NATIVE_TIMER_FIXTURES), "integration allowlist drift")
+            + list(NATIVE_TIMER_FIXTURES) + NATIVE_TRIAL, "integration allowlist drift")
     require(policy["legacy"] == {"mode":"historical-until-control-cutover",
                                 "files":[".github/pr-automation.json", ".github/pr-recipe.json",
                                          ".github/pr-automation.lock.json", ".github/pr-verification.json"],
@@ -350,7 +367,7 @@ class CanaryContract(unittest.TestCase):
         self.assertEqual(before["permissions"],permissions)
         self.assertEqual(after["permissions"],permissions)
         self.assertEqual(set(before["jobs"]),{"supervisor","carrier"})
-        self.assertEqual(set(after["jobs"]),{"guard","stock","supervisor","carrier","retain"})
+        self.assertEqual(set(after["jobs"]),{"guard","stock"})
         checkout = {"uses":CHECKOUT,"with":{"ref":"${{ github.workflow_sha }}","persist-credentials":False,"fetch-depth":64}}
         gate = "vars.CANARY_NATIVE_PILOT == 'true' && github.repository_id == 1297059298 && github.ref == 'refs/heads/main' && github.run_attempt == 1"
         self.assertEqual(before["jobs"]["supervisor"]["if"],gate)
@@ -360,9 +377,6 @@ class CanaryContract(unittest.TestCase):
             (before,"supervisor","Canary pre-issue supervisor",None,"collect"),
             (before,"carrier","Canary pre-issue observer","supervisor","carrier"),
             (after,"guard","Canary original dispatch guard",None,"guard"),
-            (after,"supervisor","Canary post-step supervisor","stock","collect"),
-            (after,"carrier","Canary post-step observer","supervisor","carrier"),
-            (after,"retain","Canary retained public inputs",["supervisor","carrier"],"retain"),
         ]
         for workflow,job_id,name,needs,mode in configurations:
             with self.subTest(mode=mode,job=name):
@@ -376,12 +390,14 @@ class CanaryContract(unittest.TestCase):
                 self.assertEqual(job["steps"][0],checkout)
                 step = job["steps"][1]
                 expected = {"CI_READ_TOKEN":"${{ github.token }}"}
-                if mode in ("retain","carrier"):
+                if mode == "carrier":
                     expected["OBSERVER_WIRE"] = "${{ needs.supervisor.outputs.wire }}"
-                self.assertEqual(step,dict(run=f"python3 -I -B scripts/native_producer.py {mode}",env=expected,
+                script = "native_gate" if mode == "guard" else "native_producer"
+                self.assertEqual(step,dict(run=f"python3 -I -B scripts/{script}.py {mode}",env=expected,
                                            **({"id":"observe"} if mode == "collect" else {})))
         stock = after["jobs"]["stock"]
-        self.assertEqual(set(stock),{"name","needs","steps","runs-on","timeout-minutes","permissions"})
+        self.assertEqual(set(stock),{"name","if","needs","steps","runs-on","timeout-minutes","permissions"})
+        self.assertEqual(stock["if"],"github.run_attempt == 1")
         self.assertEqual(stock["permissions"],dict(permissions,**{"id-token":"write"}))
         self.assertEqual((stock["name"],stock["needs"],stock["runs-on"],stock["timeout-minutes"]),
                          ("Factory publish","guard","ubuntu-24.04",15))
@@ -389,8 +405,9 @@ class CanaryContract(unittest.TestCase):
                  "run":'mkdir -m 700 -- "$RUNNER_TEMP/canary-stock-results"'}
         post_checkout = dict(checkout)
         post_checkout["with"] = dict(checkout["with"],path="canary-stock-observer")
-        collector = {"name":"Observe stock pass results","working-directory":"canary-stock-observer",
-                     "run":"python3 -I -B scripts/native_producer.py stock","env":{"CI_READ_TOKEN":"${{ github.token }}"}}
+        collector = {"name":"Retain the Factory publication and pass results",
+                     "working-directory":"canary-stock-observer",
+                     "run":"python3 -I -B scripts/native_gate.py capture","env":{"CI_READ_TOKEN":"${{ github.token }}"}}
         self.assertEqual(stock["steps"],[fresh,{"name":"Publish from the exact stock action",
             "uses":"Factory-AI/droid-action@035954f0d86a72304d87a75a8625aa34699e1274",
             "with":{"factory_api_key":"${{ secrets.FACTORY_API_KEY }}","automatic_review":"false",
@@ -877,7 +894,8 @@ class CanaryContract(unittest.TestCase):
         workflow = load_json(ROOT / ".github/workflows/reviewer-app.yml")
         paths = workflow["jobs"]["admit"]["steps"][0]["with"]["sparse-checkout"].splitlines()
         names += ["scripts/native_actions.py", "scripts/native_supervisor.py", "scripts/native_stock_results.py",
-                  ".github/native-review.md", GUIDELINES]
+                  ".github/native-review.md", GUIDELINES,
+                  "scripts/protected_native_signing.py", "scripts/native_gate.py"]
         resolution_path = ".github/native-exact-resolutions.json"
         self.assertCountEqual(paths,names + [policy_path,schedule_path,profile_path,resolution_path])
         paths.remove(resolution_path)  # No protected resolution exists for the unassigned fixture.

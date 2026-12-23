@@ -484,6 +484,17 @@ def native_ready_time(api, prefix, pr, settled_at):
     return ready
 
 
+def trial_gate(current, policy_hash, pr, receipt, read, now):
+    sys.path.insert(0, str(ROOT / 'scripts'))
+    try:
+        import native_gate
+    finally:
+        sys.path.pop(0)
+    raw = (ROOT / '.github/review-enrollments.json').read_bytes()
+    require(digest(raw) == policy_hash, 'trial policy bytes drifted')
+    native_gate.app_gate(current, raw, pr, receipt, read, now)
+
+
 def snapshot(api, number, policy, policy_hash, now):
     prefix = '/repos/' + REPOSITORY
     repo = repository_snapshot(api)
@@ -528,6 +539,8 @@ def snapshot(api, number, policy, policy_hash, now):
         current.update(pr=pr['number'], pr_node_id=pr['node_id'])
         origin = {'github_user_id': pr['user']['id'], 'pr_node_id': pr['node_id']}
         receipt, _ = contract.choose_record(comments, current, now, OWNER_ID, keys=keys)
+        if policy.get('native_trial') is not None:
+            trial_gate(current, policy_hash, pr, receipt, read, now)
     else:
         origin = choose_origin(comments, policy, pr, now)
         receipt = choose_receipt(comments, policy, current, policy_hash, now, origin)
